@@ -1238,7 +1238,11 @@ void Viewer::moveCaret(WPARAM key, bool shift, bool ctrl) {
     else {
         const int delta = key == VK_UP ? -1 : key == VK_DOWN ? 1 : key == VK_PRIOR ? -visibleRows() : visibleRows();
         const auto target = static_cast<size_t>(std::clamp<int>(static_cast<int>(visualRow) + delta, 0, static_cast<int>(rowCount()) - 1));
-        if (diff_) {
+        // With no row above (or below), move to the start (or end) of the
+        // document so Shift+Up on the first row still extends the selection.
+        if (!diff_ && delta < 0 && visualRow == 0) next = 0;
+        else if (!diff_ && delta > 0 && visualRow + 1 >= rowCount()) next = d.text.size();
+        else if (diff_) {
             for (int at = static_cast<int>(target); at >= 0 && at < static_cast<int>(rowCount()); at += delta < 0 ? -1 : 1) {
                 const auto change = diff_->displayRow(diffRow(static_cast<size_t>(at)), inlineView_);
                 if (!change.after.number) continue;
