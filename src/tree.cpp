@@ -240,7 +240,7 @@ void Tree::updateDrag(POINT point) {
     if (!canDrag || !selectionAllowed(canDrag) || !canDrop || sources.empty() ||
         !std::all_of(sources.begin(), sources.end(), [&](TreeItem id) { return canDrop(id, target); })) target = 0;
     if (target != drag.target) { drag.target = target; drag.hoverTime = GetTickCount64(); }
-    SetCursor(LoadCursorW(nullptr, target ? IDC_SIZEALL : IDC_NO));
+    SetCursor(LoadCursorW(nullptr, target ? IDC_ARROW : IDC_NO));
     InvalidateRect(window_, nullptr, FALSE);
 }
 void Tree::tickDrag() {
@@ -480,7 +480,7 @@ LRESULT CALLBACK Tree::procedure(HWND w, UINT m, WPARAM a, LPARAM b) {
 LRESULT Tree::handle(UINT m, WPARAM a, LPARAM b) {
     // A row press owns capture; scrollbar hit testing must not consume its release.
     if (drag_) {
-        if (m == WM_SETCURSOR && drag_->active) { SetCursor(LoadCursorW(nullptr, drag_->target ? IDC_SIZEALL : IDC_NO)); return TRUE; }
+        if (m == WM_SETCURSOR && drag_->active) { SetCursor(LoadCursorW(nullptr, drag_->target ? IDC_ARROW : IDC_NO)); return TRUE; }
         if (m == WM_MOUSEMOVE) { updateDrag({GET_X_LPARAM(b), GET_Y_LPARAM(b)}); return 0; }
         if (m == WM_LBUTTONUP) { if (drag_->active) updateDrag({GET_X_LPARAM(b), GET_Y_LPARAM(b)}); endDrag(true); return 0; }
         if (m == WM_CANCELMODE || m == WM_CAPTURECHANGED || m == WM_KILLFOCUS || m == WM_RBUTTONDOWN || m == WM_DESTROY ||
