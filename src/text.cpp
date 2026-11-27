@@ -88,6 +88,7 @@ Language languageFor(std::string ext) {
     if (ext == ".sh" || ext == ".bash" || ext == ".ps1" || ext == ".psm1") return Language::Shell;
     if (ext == ".json" || ext == ".jsonc") return Language::Json;
     if (ext == ".yaml" || ext == ".yml" || ext == ".toml" || ext == ".ini" || ext == ".cmake") return Language::Config;
+    if (ext == ".php" || ext == ".phtml") return Language::Php;
     const std::string list = "|.c|.cc|.cpp|.cxx|.h|.hpp|.cs|.js|.jsx|.ts|.tsx|.mjs|.rs|.go|.java|.kt|.swift|.css|.scss|";
     return list.find("|" + ext + "|") != std::string::npos ? Language::CLike : Language::Plain;
 }
@@ -100,7 +101,11 @@ void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Tok
         return;
     }
     const bool hash = lang == Language::Python || lang == Language::Shell || lang == Language::Config;
+    // PHP accepts both // and # line comments; #[...] is an attribute, not a comment.
+    const bool php = lang == Language::Php;
     static constexpr std::string_view keywords = "|auto|bool|break|case|catch|char|class|const|constexpr|continue|def|default|delete|do|double|elif|else|enum|except|export|extends|false|False|finally|float|fn|for|from|function|if|impl|import|in|int|interface|let|match|mod|namespace|new|null|None|override|pass|private|protected|pub|public|raise|ref|return|self|static|str|string|struct|super|switch|template|this|throw|trait|true|True|try|type|typedef|typeof|undefined|unsafe|use|using|var|virtual|void|while|with|yield|async|await|";
+    // PHP keywords are case-insensitive, so words are lowercased before lookup.
+    static constexpr std::string_view phpKeywords = "|abstract|and|array|as|break|callable|case|catch|class|clone|const|continue|declare|default|do|echo|else|elseif|empty|enddeclare|endfor|endforeach|endif|endswitch|endwhile|enum|extends|false|final|finally|fn|for|foreach|function|global|goto|if|implements|include|include_once|instanceof|insteadof|interface|isset|list|match|namespace|new|null|or|parent|php|print|private|protected|public|readonly|require|require_once|return|self|static|switch|this|throw|trait|true|try|unset|use|var|while|xor|yield|bool|int|float|string|void|mixed|never|object|iterable|";
     // Template literals (`...${expr}...`) can nest, so CLike tracks a stack of
     // open ${...} interpolations with their brace depths. Across lines it is
     // packed into LexState: Backtick for a plain open template, or
@@ -135,7 +140,7 @@ void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Tok
             if (end == std::string_view::npos) { emit(p, s.size(), style); return; }
             p = end + closing.size(); state = LexState::Normal; emit(begin, p, style); continue;
         }
-        if ((hash && s[p] == '#') || (!hash && s.substr(p, 2) == "//")) { emit(p, s.size(), Style::Comment); break; }
+        if ((hash && s[p] == '#') || (!hash && s.substr(p, 2) == "//") || (php && s[p] == '#' && s.substr(p, 2) != "#[")) { emit(p, s.size(), Style::Comment); break; }
         if (!hash && s.substr(p, 2) == "/*") { state = LexState::BlockComment; emit(p, p + 2, Style::Comment); p += 2; continue; }
         if (lang == Language::Python && (s.substr(p, 3) == "'''" || s.substr(p, 3) == "\"\"\"")) {
             state = s[p] == '\'' ? LexState::TripleSingle : LexState::TripleDouble; emit(p, p + 3, Style::String); p += 3; continue;
@@ -158,7 +163,13 @@ void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Tok
         }
         if (std::isalpha(static_cast<unsigned char>(s[p])) || s[p] == '_') {
             while (p < s.size() && (std::isalnum(static_cast<unsigned char>(s[p])) || s[p] == '_')) ++p;
-            const std::string word = "|" + std::string(s.substr(begin, p - begin)) + "|";
+            std::string word = "|" + std::string(s.substr(begin, p - begin)) + "|";
+            // A PHP $variable named like a keyword ($this aside) stays plain text.
+            if (php) {
+                std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const bool variable = begin > 0 && s[begin - 1] == '$' && word != "|this|";
+                emit(begin, p, !variable && phpKeywords.find(word) != std::string_view::npos ? Style::Keyword : Style::Text); continue;
+            }
             emit(begin, p, keywords.find(word) != std::string_view::npos ? Style::Keyword : Style::Text); continue;
         }
         ++p;

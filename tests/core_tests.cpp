@@ -88,6 +88,20 @@ void textTests() {
         check(state == LexState::Backtick, "escaped backtick and quoted brace keep the template open");
     }
     check(cellWidth(U'あ') == 2 && cellWidth(U'A') == 1 && cellWidth(U'\u0301') == 0, "CJK and combining widths");
+    {
+        auto styleAt = [&](size_t at) { for (const auto& token : tokens) if (token.begin <= at && at < token.end) return token.style; return Style::Text; };
+        check(languageFor(".PHP") == Language::Php, "PHP language detection");
+        const std::string_view code = "<?php FOREACH ($items as $item) { echo \"x\"; } # done";
+        state = LexState::Normal; lexLine(code, Language::Php, state, &tokens);
+        check(styleAt(code.find("php")) == Style::Keyword && styleAt(code.find("FOREACH")) == Style::Keyword && styleAt(code.find("echo")) == Style::Keyword,
+            "PHP keywords are highlighted case-insensitively");
+        check(styleAt(code.find("\"x")) == Style::String && styleAt(code.find("# done")) == Style::Comment, "PHP strings and hash comments highlighted");
+        check(styleAt(code.find("items")) == Style::Text, "PHP variables are not keywords");
+        const std::string_view attr = "#[Route] function f() { /* c */ } // end";
+        state = LexState::Normal; lexLine(attr, Language::Php, state, &tokens);
+        check(styleAt(attr.find("Route")) == Style::Text && styleAt(attr.find("function")) == Style::Keyword && styleAt(attr.find("c */")) == Style::Comment
+            && styleAt(attr.find("// end")) == Style::Comment, "PHP attributes are code and C-style comments work");
+    }
     check(languageFor(".TSX") == Language::CLike && languageFor(".unknown") == Language::Plain, "language detection");
     state = LexState::Normal; lexLine("-old", Language::Diff, state, &tokens); check(tokens[0].style == Style::Removed, "diff removal highlighted");
 }
