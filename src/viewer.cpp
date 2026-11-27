@@ -1417,13 +1417,13 @@ void Viewer::paint() {
         if (splitDiff()) dc.fill({middle, body, middle + 1, r.bottom}, border);
         if (diff_) {
             dc.font(Renderer::Font::Ui);
-            // File headings are white. Tree headings put each folder on its own
+            // File headings use the text color. Tree headings put each folder on its own
             // row, indented like the tree, then the filename; otherwise one row shows the path.
             const auto treeHeading = [&](const DiffFile& file, size_t level, int top, int bottom) {
                 std::string_view text = file.path;
-                if (!diff_->tree) { dc.label({14, top, r.right - 12, bottom}, wide(text), rgb(255, 255, 255)); return; }
+                if (!diff_->tree) { dc.label({14, top, r.right - 12, bottom}, wide(text), foreground); return; }
                 for (size_t i = 0; i < level && text.find('/') != text.npos; ++i) text.remove_prefix(text.find('/') + 1);
-                dc.label({14 + static_cast<int>(level) * MulDiv(16, dpi_, 96), top, r.right - 12, bottom}, wide(text.substr(0, text.find('/'))), rgb(255, 255, 255));
+                dc.label({14 + static_cast<int>(level) * MulDiv(16, dpi_, 96), top, r.right - 12, bottom}, wide(text.substr(0, text.find('/'))), foreground);
             };
             for (int screenRow = 0; screenRow < rows; ++screenRow) {
                 const size_t row = static_cast<size_t>(top_ + screenRow);
