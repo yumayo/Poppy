@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include "scrollbars.h"
 #include "diff.h"
@@ -167,9 +168,10 @@ private:
     bool splitDiff() const { return diff_ && !inlineView_; }
     bool wrapping() const { return document_ && wordWrap_; }
     size_t diffRow(size_t visualRow) const { return wrapping() ? diffLayout_.row(visualRow).row : visualRow; }
-    const DiffFile* stickyFile() const { return diff_ ? diff_->headerFileForRow(diffRow(static_cast<size_t>(top_)), inlineView_) : nullptr; }
-    // Tree headings pin every directory above the filename, one row each.
-    int stickyRows() const { const auto file = stickyFile(); return !file ? 0 : static_cast<int>(diff_->headerRows(*file)); }
+    const DiffFile* stickyFile() const { return diff_ ? diff_->fileForRow(diffRow(static_cast<size_t>(top_)), inlineView_) : nullptr; }
+    // One pinned row per folder in the Tree view, then the filename.
+    int stickyRows(const DiffFile* file) const { return !file ? 0 : diff_->tree ? 1 + static_cast<int>(std::count(file->path.begin(), file->path.end(), '/')) : 1; }
+    int stickyRows() const { return stickyRows(stickyFile()); }
     int textGutter() const { return diff_ && inlineView_ ? 2 * gutter_ : gutter_; }
     int contentTop() const { return findBar_.visible() ? header_ : 0; }
     size_t rowCount() const { return diff_ ? wrapping() ? diffLayout_.rows() : diff_->rowCount(inlineView_) : wrapping() ? textLayout_.rows() : document_->lines.size(); }

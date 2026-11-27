@@ -3871,8 +3871,8 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
                 }
                 orderDiffFiles(*doc, order);
                 hideDiffFiles(*doc, hidden);
-                if (treeView) treeDiffFiles(*doc);
                 limitDiffContext(*doc);
+                doc->tree = treeView;
             }
         }
         std::shared_ptr<Document> revisionDocument;

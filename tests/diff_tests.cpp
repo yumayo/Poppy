@@ -834,65 +834,7 @@ void wrapping() {
         "Diff wrapping must retain the source display length limit");
 }
 }
-void treeHeadings() {
-    DiffDocument diff;
-    diff.patch.text =
-        "diff --git a/src/app/a.cpp b/src/app/a.cpp\n--- a/src/app/a.cpp\n+++ b/src/app/a.cpp\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n"
-        "diff --git a/src/app/b.cpp b/src/app/b.cpp\nnew file mode 100644\n--- /dev/null\n+++ b/src/app/b.cpp\n@@ -0,0 +1 @@\n+added\n"
-        "diff --git a/src/c.cpp b/src/c.cpp\n--- a/src/c.cpp\n+++ b/src/c.cpp\n@@ -1 +1 @@\n-x\n+y\n"
-        "diff --git a/tests/d.cpp b/tests/d.cpp\n--- a/tests/d.cpp\n+++ b/tests/d.cpp\n@@ -1 +1 @@\n-x\n+y\n"
-        "diff --git a/root.txt b/root.txt\n--- a/root.txt\n+++ b/root.txt\n@@ -1 +1 @@\n-x\n+y\n";
-    indexDiff(diff, true);
-    const auto flat = diff;
-    treeDiffFiles(diff);
-    check(diff.tree && diff.directories.size() == 3 && diff.rows.size() == flat.rows.size() + 3 && diff.rowCount(true) == flat.rowCount(true) + 3,
-        "Tree headings must add one row per new directory in both layouts");
-    const std::vector<std::pair<std::string, uint32_t>> directories{{"src", 0}, {"app", 1}, {"tests", 0}};
-    for (size_t i = 0; i < directories.size(); ++i)
-        check(diff.directories[i].name == directories[i].first && diff.directories[i].depth == directories[i].second, "Tree headings lost a directory or its depth");
-    const std::vector<uint32_t> depths{2, 2, 1, 1, 0};
-    for (size_t i = 0; i < depths.size(); ++i) {
-        const auto& file = diff.files[i];
-        check(file.depth == depths[i] && file.path == flat.files[i].path && diff.rows[file.row].heading == flat.rows[flat.files[i].row].heading,
-            "Tree headings moved a file heading away from its patch");
-        const auto directory = i == 0 ? 2 : i == 2 ? 0 : i == 3 ? 1 : 0;
-        for (size_t k = 0; k < static_cast<size_t>(directory); ++k)
-            check(diff.directoryForRow(file.row - 1 - k, false), "A directory row is not directly above its first file");
-    }
-    for (const bool inlineView : {false, true}) for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
-        // Pinned headers name the file below a directory row, with one row per level.
-        const auto file = diff.headerFileForRow(i, inlineView);
-        check(file && (diff.directoryForRow(i, inlineView) ? file == diff.fileForRow(i + 1, inlineView) || diff.directoryForRow(i + 1, inlineView) : file == diff.fileForRow(i, inlineView)),
-            "A pinned header named a different file than the rows below it");
-        if (diff.directoryForRow(i, inlineView)) {
-            size_t next = i; while (diff.directoryForRow(next, inlineView)) ++next;
-            check(file == diff.fileForRow(next, inlineView), "A directory row pinned the previous file");
-        }
-    }
-    check(diff.headerRows(diff.files[0]) == 3 && diff.headerRows(diff.files[4]) == 1 && flat.headerRows(flat.files[0]) == 1,
-        "Pinned tree headers need one row per directory plus the filename");
-    for (const bool inlineView : {false, true}) {
-        std::string expected, actual;
-        for (size_t i = 0; i < flat.rowCount(inlineView); ++i) { const auto row = flat.displayRow(i, inlineView); expected += std::to_string(row.heading) + ":" + std::to_string(row.after.number) + ","; }
-        for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
-            const auto row = diff.displayRow(i, inlineView);
-            if (diff.directoryForRow(i, inlineView)) { check(row.heading && !row.before.number && !row.after.number, "A directory row contains source text"); continue; }
-            actual += std::to_string(row.heading) + ":" + std::to_string(row.after.number) + ",";
-        }
-        check(expected == actual, "Tree headings changed source rows or their order");
-        for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
-            const auto mapped = diff.mapRow(diff.mapRow(i, inlineView, !inlineView, true), !inlineView, inlineView, true);
-            if (diff.displayRow(i, inlineView).heading) check(mapped == i, "Split / Inline mapping moved between a directory and its file heading");
-        }
-    }
-    auto limited = diff;
-    limitDiffContext(limited, 0);
-    check(limited.directories.size() == 3, "Context filtering removed a directory row");
-    for (const auto& directory : limited.directories) check(limited.rows[directory.row].heading && limited.directoryForRow(directory.row, false) == &directory, "Context filtering lost a directory row position");
-    treeDiffFiles(limited);
-    check(limited.directories.size() == 3, "Repeating tree headings duplicated directories");
-}
 int main() {
-    try { revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); treeHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
+    try { revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return EXIT_FAILURE; }
 }

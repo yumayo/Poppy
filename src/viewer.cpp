@@ -654,9 +654,8 @@ void Viewer::scrollbars(bool followTail) {
         const int rows = document_ ? static_cast<int>(rowCount()) : 0;
         // All Changes keeps a filename above the last source row. Text-only
         // message popups retain their compact scroll range.
-        // A tree header may pin several rows; the deepest file sets the bound.
-        int pinned = diff_ && rows && diff_->fileForRow(diffRow(rows - 1), inlineView_) ? 1 : 0;
-        if (pinned && diff_->tree) for (const auto& file : diff_->files) pinned = std::max(pinned, static_cast<int>(diff_->headerRows(file)));
+        int pinned = 0;
+        if (diff_ && rows && diff_->fileForRow(diffRow(rows - 1), inlineView_)) for (const auto& file : diff_->files) pinned = std::max(pinned, stickyRows(&file));
         scrollRange_ = {rows, pageRows, document_ && !textOnly_, pinned};
         top_ = followTail ? scrollRange_.maximumTop() : std::clamp(top_, 0, scrollRange_.maximumTop());
         left_ = std::clamp(left_, 0, std::max(0, cols - pageCols));
@@ -1425,44 +1424,24 @@ void Viewer::paint() {
                 if (!change.heading) continue;
                 const int y = body + screenRow * cellHeight_;
                 dc.fill({0, y, r.right, y + cellHeight_}, panel);
-                // Tree headings indent like the Source Control tree.
-                const int indent = MulDiv(16, dpi_, 96);
-                if (const auto directory = diff_->directoryForRow(diffRow(row), inlineView_)) {
-                    dc.label({14 + static_cast<int>(directory->depth) * indent, y, r.right - 12, y + cellHeight_}, wide(directory->name), foreground);
-                    continue;
-                }
                 const auto file = diff_->fileForRow(diffRow(row), inlineView_);
-                const bool fileHeading = file && diff_->rows[file->row].heading == change.heading;
-                auto text = fileHeading ? std::string_view(file->path) : document_->line(change.heading - 1);
-                int left = 14;
-                if (diff_->tree && file) {
-                    if (fileHeading) if (const auto slash = text.rfind('/'); slash != text.npos) text.remove_prefix(slash + 1);
-                    left += static_cast<int>(file->depth + (fileHeading ? 0 : 1)) * indent;
-                }
-                dc.label({left, y, r.right - 12, y + cellHeight_}, wide(text), accent);
+                const auto text = file && diff_->rows[file->row].heading == change.heading ?
+                    std::string_view(file->path) : document_->line(change.heading - 1);
+                dc.label({14, y, r.right - 12, y + cellHeight_}, wide(text), accent);
             }
             if (const auto file = body < r.bottom ? stickyFile() : nullptr) {
                 // Paint after both panes so the filename stays fixed across
                 // wrapping and horizontal scrolling, above all source cells.
-                const int count = static_cast<int>(diff_->headerRows(*file));
-                const int bottom = std::min(body + count * cellHeight_, static_cast<int>(r.bottom));
+                const int bottom = std::min(body + stickyRows(file) * cellHeight_, static_cast<int>(r.bottom));
                 dc.fill({0, body, r.right, bottom}, panel);
                 if (!diff_->tree) dc.label({14, body, r.right - 12, bottom}, wide(file->path), accent);
-                else {
-                    // One row per directory, then the filename, indented like the tree.
-                    const int indent = MulDiv(16, dpi_, 96);
-                    const std::string_view path = file->path;
-                    size_t begin = 0;
-                    for (int level = 0; level < count; ++level) {
-                        const int y = body + level * cellHeight_;
-                        if (y >= bottom) break;
-                        auto end = level + 1 < count ? path.find('/', begin) : path.npos;
-                        while (end == begin && level + 1 < count) { begin = end + 1; end = path.find('/', begin); }
-                        const auto name = path.substr(begin, end == path.npos ? path.npos : end - begin);
-                        dc.label({14 + level * indent, y, r.right - 12, std::min(y + cellHeight_, bottom)}, wide(name), level + 1 < count ? foreground : accent);
-                        if (end == path.npos) break;
-                        begin = end + 1;
-                    }
+                // Tree view: each folder on its own white row, indented like the tree.
+                else for (size_t begin = 0, level = 0; begin <= file->path.size(); ++level) {
+                    const auto end = std::min(file->path.find('/', begin), file->path.size());
+                    const int y = body + static_cast<int>(level) * cellHeight_;
+                    dc.label({14 + static_cast<int>(level) * MulDiv(16, dpi_, 96), y, r.right - 12, std::min(y + cellHeight_, bottom)},
+                        wide(std::string_view(file->path).substr(begin, end - begin)), end < file->path.size() ? rgb(255, 255, 255) : accent);
+                    begin = end + 1;
                 }
                 dc.fill({0, bottom - 1, r.right, bottom}, border);
             }
@@ -1705,8 +1684,6 @@ size_t poppy::Viewer::documentBytes() const {
         if (edit_) bytes += edit_->document.text.capacity() + edit_->baseline.capacity();
         if (diffBefore_) bytes += diffBefore_->text.capacity() + diffBefore_->lines.capacity() * sizeof(uint32_t) + diffBefore_->states.capacity() * sizeof(LexState);
         for (const auto& file : diff_->files) bytes += file.path.capacity();
-        bytes += diff_->directories.capacity() * sizeof(DiffDirectory);
-        for (const auto& directory : diff_->directories) bytes += directory.name.capacity();
     }
     if (image_) bytes += image_->pixels.capacity() * 2; // CPU pixels and the device bitmap.
     return bytes;
