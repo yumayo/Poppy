@@ -170,8 +170,10 @@ size_t DiffDocument::mapRow(size_t index, bool fromInline, bool toInline, bool a
     index = std::min(index, rowCount(fromInline) - 1);
     if (fromInline == toInline) return index;
     const auto row = displayRow(index, fromInline);
+    // Every heading row has exactly one Inline entry, including tree rows.
     if (row.heading) {
-        for (size_t i = 0; i < rowCount(toInline); ++i) if (displayRow(i, toInline).heading == row.heading) return i;
+        if (fromInline) return inlineOrder[index] / 2;
+        for (size_t i = 0; i < inlineOrder.size(); ++i) if (inlineOrder[i] == index * 2) return i;
     }
     if (!(after ? row.after.number : row.before.number)) after = !after;
     return rowForLine(after ? row.after : row.before, after, toInline);
@@ -313,6 +315,29 @@ void hideDiffFiles(DiffDocument& document, const std::vector<std::string>& paths
     patch.append(document.patch.text, begin, document.patch.text.size() - begin);
     document.patch.text = std::move(patch);
     indexDiff(document, true);
+}
+
+void treeDiffFiles(DiffDocument& document) {
+    if (document.tree) return;
+    document.tree = true;
+    std::vector<DiffRow> rows; rows.reserve(document.rows.size() + document.files.size());
+    std::vector<uint32_t> first(document.rows.size()), positions(document.rows.size());
+    for (size_t row = 0, file = 0; row < document.rows.size(); ++row) {
+        first[row] = static_cast<uint32_t>(rows.size());
+        if (file < document.files.size() && document.files[file].row == row) {
+            auto& heading = document.files[file++];
+            rows.insert(rows.end(), static_cast<size_t>(std::count(heading.path.begin(), heading.path.end(), '/')), document.rows[row]);
+            heading.row = first[row];
+        }
+        positions[row] = static_cast<uint32_t>(rows.size());
+        rows.push_back(document.rows[row]);
+    }
+    std::vector<uint32_t> order; order.reserve(document.inlineOrder.size() + rows.size() - document.rows.size());
+    for (const auto entry : document.inlineOrder) {
+        if (entry % 2 == 0) for (auto row = first[entry / 2]; row < positions[entry / 2]; ++row) order.push_back(row * 2);
+        order.push_back(positions[entry / 2] * 2 + entry % 2);
+    }
+    document.rows = std::move(rows); document.inlineOrder = std::move(order);
 }
 
 void limitDiffContext(DiffDocument& document, size_t context) {

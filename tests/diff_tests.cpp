@@ -834,7 +834,44 @@ void wrapping() {
         "Diff wrapping must retain the source display length limit");
 }
 }
+void treeHeadings() {
+    DiffDocument diff;
+    diff.patch.text =
+        "diff --git a/src/app/a.cpp b/src/app/a.cpp\n--- a/src/app/a.cpp\n+++ b/src/app/a.cpp\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n"
+        "diff --git a/src/b.cpp b/src/b.cpp\nnew file mode 100644\n--- /dev/null\n+++ b/src/b.cpp\n@@ -0,0 +1 @@\n+added\n"
+        "diff --git a/root.txt b/root.txt\n--- a/root.txt\n+++ b/root.txt\n@@ -1 +1 @@\n-x\n+y\n";
+    indexDiff(diff, true);
+    const auto flat = diff;
+    treeDiffFiles(diff);
+    treeDiffFiles(diff);
+    check(diff.tree && diff.rows.size() == flat.rows.size() + 3 && diff.rowCount(true) == flat.rowCount(true) + 3,
+        "Tree headings must add one row per folder of every file in both layouts");
+    const std::vector<size_t> rows{3, 2, 1};
+    for (size_t i = 0; i < rows.size(); ++i) for (size_t k = 0; k < rows[i]; ++k)
+        check(diff.rows[diff.files[i].row + k].heading == flat.rows[flat.files[i].row].heading && diff.fileForRow(diff.files[i].row + k, false) == &diff.files[i],
+            "A tree heading row does not belong to its file");
+    for (const bool inlineView : {false, true}) {
+        std::string expected, actual;
+        for (size_t i = 0; i < flat.rowCount(inlineView); ++i) {
+            const auto row = flat.displayRow(i, inlineView);
+            const auto copies = flat.fileForRow(i, inlineView) && flat.rows[flat.fileForRow(i, inlineView)->row].heading == row.heading && row.heading ?
+                std::count(flat.fileForRow(i, inlineView)->path.begin(), flat.fileForRow(i, inlineView)->path.end(), '/') + 1 : 1;
+            for (long k = 0; k < copies; ++k) expected += std::to_string(row.heading) + ":" + std::to_string(row.before.number) + ":" + std::to_string(row.after.number) + ",";
+        }
+        for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
+            const auto row = diff.displayRow(i, inlineView);
+            actual += std::to_string(row.heading) + ":" + std::to_string(row.before.number) + ":" + std::to_string(row.after.number) + ",";
+            check(diff.mapRow(diff.mapRow(i, inlineView, !inlineView, true), !inlineView, inlineView, true) == i || !row.heading,
+                "Split / Inline mapping moved between rows of a tree heading");
+        }
+        check(expected == actual, "Tree headings changed source rows or their order");
+    }
+    auto limited = diff;
+    limitDiffContext(limited, 0);
+    for (size_t i = 0; i < rows.size(); ++i) for (size_t k = 0; k < rows[i]; ++k)
+        check(limited.rows[limited.files[i].row + k].heading == flat.rows[flat.files[i].row].heading, "Context filtering dropped a tree heading row");
+}
 int main() {
-    try { revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
+    try { revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); treeHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return EXIT_FAILURE; }
 }
