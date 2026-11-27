@@ -101,29 +101,52 @@ void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Tok
     }
     const bool hash = lang == Language::Python || lang == Language::Shell || lang == Language::Config;
     static constexpr std::string_view keywords = "|auto|bool|break|case|catch|char|class|const|constexpr|continue|def|default|delete|do|double|elif|else|enum|except|export|extends|false|False|finally|float|fn|for|from|function|if|impl|import|in|int|interface|let|match|mod|namespace|new|null|None|override|pass|private|protected|pub|public|raise|ref|return|self|static|str|string|struct|super|switch|template|this|throw|trait|true|True|try|type|typedef|typeof|undefined|unsafe|use|using|var|virtual|void|while|with|yield|async|await|";
+    // Template literals (`...${expr}...`) can nest, so CLike tracks a stack of
+    // open ${...} interpolations with their brace depths. Across lines it is
+    // packed into LexState: Backtick for a plain open template, or
+    // 0x80 | (interpolations - 1) << 4 | inTemplateText << 3 | innermost brace depth.
+    std::vector<uint8_t> interpolations;
+    bool inTemplate = false;
+    if (lang == Language::CLike) {
+        const auto packed = static_cast<uint8_t>(state);
+        if (state == LexState::Backtick) { inTemplate = true; state = LexState::Normal; }
+        else if (packed & 0x80) {
+            interpolations.assign(((packed >> 4) & 7) + 1, 0);
+            inTemplate = packed & 8;
+            if (!inTemplate) interpolations.back() = packed & 7;
+            state = LexState::Normal;
+        }
+    }
     size_t p = 0;
     while (p < s.size()) {
         const size_t begin = p;
+        if (inTemplate) {
+            size_t q = p;
+            while (q < s.size() && s[q] != '`' && !(s[q] == '$' && q + 1 < s.size() && s[q + 1] == '{')) q = s[q] == '\\' ? std::min(q + 2, s.size()) : q + 1;
+            if (q == s.size()) { emit(p, q, Style::String); break; }
+            if (s[q] == '`') { p = q + 1; inTemplate = false; emit(begin, p, Style::String); continue; }
+            emit(begin, q, Style::String); emit(q, q + 2, Style::Keyword);
+            p = q + 2; inTemplate = false; interpolations.push_back(0); continue;
+        }
         if (state != LexState::Normal) {
-            const auto closing = state == LexState::BlockComment ? std::string_view("*/") : state == LexState::TripleSingle ? std::string_view("'''") : state == LexState::TripleDouble ? std::string_view("\"\"\"") : std::string_view("`");
-            size_t end = s.find(closing, p);
-            if (state == LexState::Backtick) {
-                while (end != std::string_view::npos && end > 0) {
-                    size_t slashes = 0; for (size_t k = end; k > 0 && s[k - 1] == '\\'; --k) ++slashes;
-                    if (slashes % 2 == 0) break;
-                    end = s.find(closing, end + 1);
-                }
-            }
+            const auto closing = state == LexState::BlockComment ? std::string_view("*/") : state == LexState::TripleSingle ? std::string_view("'''") : std::string_view("\"\"\"");
+            const size_t end = s.find(closing, p);
             const Style style = state == LexState::BlockComment ? Style::Comment : Style::String;
             if (end == std::string_view::npos) { emit(p, s.size(), style); return; }
             p = end + closing.size(); state = LexState::Normal; emit(begin, p, style); continue;
         }
-        if ((hash && s[p] == '#') || (!hash && s.substr(p, 2) == "//")) { emit(p, s.size(), Style::Comment); return; }
+        if ((hash && s[p] == '#') || (!hash && s.substr(p, 2) == "//")) { emit(p, s.size(), Style::Comment); break; }
         if (!hash && s.substr(p, 2) == "/*") { state = LexState::BlockComment; emit(p, p + 2, Style::Comment); p += 2; continue; }
         if (lang == Language::Python && (s.substr(p, 3) == "'''" || s.substr(p, 3) == "\"\"\"")) {
             state = s[p] == '\'' ? LexState::TripleSingle : LexState::TripleDouble; emit(p, p + 3, Style::String); p += 3; continue;
         }
-        if (lang == Language::CLike && s[p] == '`') { state = LexState::Backtick; ++p; emit(begin, p, Style::String); continue; }
+        if (lang == Language::CLike && s[p] == '`') { inTemplate = true; ++p; emit(begin, p, Style::String); continue; }
+        if (!interpolations.empty() && s[p] == '{') { if (interpolations.back() < 255) ++interpolations.back(); ++p; continue; }
+        if (!interpolations.empty() && s[p] == '}') {
+            if (interpolations.back()) --interpolations.back();
+            else { interpolations.pop_back(); inTemplate = true; emit(p, p + 1, Style::Keyword); }
+            ++p; continue;
+        }
         if (s[p] == '\'' || s[p] == '"') {
             const char quote = s[p++];
             while (p < s.size()) { if (s[p] == '\\') p = std::min(p + 2, s.size()); else if (s[p++] == quote) break; }
@@ -140,6 +163,10 @@ void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Tok
         }
         ++p;
     }
+    // An unclosed block comment inside ${...} drops the template stack.
+    if (state != LexState::Normal) return;
+    if (interpolations.empty()) { if (inTemplate) state = LexState::Backtick; return; }
+    state = static_cast<LexState>(0x80 | (std::min<size_t>(interpolations.size(), 8) - 1) << 4 | (inTemplate ? 8 : std::min<uint8_t>(interpolations.back(), 7)));
 }
 std::string_view Document::line(size_t row) const {
     if (row >= lines.size()) return {};

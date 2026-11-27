@@ -71,6 +71,22 @@ void textTests() {
     state = LexState::Normal; lexLine("x = '''hello", Language::Python, state); check(state == LexState::TripleSingle, "Python triple string opens");
     lexLine("world''' # end", Language::Python, state, &tokens); check(state == LexState::Normal && tokens.back().style == Style::Comment, "Python triple string closes");
     state = LexState::Normal; lexLine("`hello", Language::CLike, state, &tokens); check(state == LexState::Backtick && tokens.front().begin == 0, "template literal delimiter highlighted");
+    {
+        auto styleAt = [&](size_t at) { for (const auto& token : tokens) if (token.begin <= at && at < token.end) return token.style; return Style::Text; };
+        const std::string_view nested = "const a = `x ${b ? `y` : c} z`; return a;";
+        state = LexState::Normal; lexLine(nested, Language::CLike, state, &tokens);
+        check(state == LexState::Normal, "nested template literal closes on the same line");
+        check(styleAt(nested.find("b ?")) == Style::Text && styleAt(nested.find("y`")) == Style::String && styleAt(nested.find(" z")) == Style::String,
+            "template interpolation is code and nested template is string");
+        check(styleAt(nested.find("return")) == Style::Keyword, "code after nested template literal is not a string");
+        state = LexState::Normal; lexLine("`a ${f({", Language::CLike, state, &tokens);
+        check(state != LexState::Normal && state != LexState::Backtick, "open interpolation carries to the next line");
+        const std::string_view rest = "}).x} b` + if";
+        lexLine(rest, Language::CLike, state, &tokens);
+        check(state == LexState::Normal && styleAt(rest.find(" b")) == Style::String && styleAt(rest.find("if")) == Style::Keyword, "multiline interpolation returns to template text");
+        state = LexState::Normal; lexLine("`a \\` ${'}'} b", Language::CLike, state, &tokens);
+        check(state == LexState::Backtick, "escaped backtick and quoted brace keep the template open");
+    }
     check(cellWidth(U'あ') == 2 && cellWidth(U'A') == 1 && cellWidth(U'\u0301') == 0, "CJK and combining widths");
     check(languageFor(".TSX") == Language::CLike && languageFor(".unknown") == Language::Plain, "language detection");
     state = LexState::Normal; lexLine("-old", Language::Diff, state, &tokens); check(tokens[0].style == Style::Removed, "diff removal highlighted");
