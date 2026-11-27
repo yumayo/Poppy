@@ -54,7 +54,7 @@ bool same(const poppy::ProjectSession& a, const poppy::ProjectSession& b) {
         const auto& x = a.tabs[i]; const auto& y = b.tabs[i];
         if (x.path != y.path || x.diff != y.diff || x.pinned != y.pinned || x.group != y.group || x.displayed != y.displayed || x.diffKind != y.diffKind || x.revision != y.revision || x.allChanges != y.allChanges || x.gitRoot != y.gitRoot || x.comparePath != y.comparePath || !same(x.fileView, y.fileView) || !same(x.diffView, y.diffView)) return false;
     }
-    for (size_t i = 0; i < a.terminals.size(); ++i) { const auto& x = a.terminals[i]; const auto& y = b.terminals[i]; if (x.id != y.id || x.name != y.name || x.directory != y.directory || x.group != y.group || x.displayed != y.displayed || x.shell != y.shell || x.hostSession != y.hostSession || x.pinned != y.pinned) return false; }
+    for (size_t i = 0; i < a.terminals.size(); ++i) { const auto& x = a.terminals[i]; const auto& y = b.terminals[i]; if (x.id != y.id || x.name != y.name || x.directory != y.directory || x.group != y.group || x.displayed != y.displayed || x.shell != y.shell || x.hostSession != y.hostSession || x.pinned != y.pinned || x.aiState != y.aiState || x.aiUnread != y.aiUnread) return false; }
     return true;
 }
 void roundTripAndIsolation() {
@@ -68,6 +68,7 @@ void roundTripAndIsolation() {
     state.gitSelected = "src/日本語"; state.collapsedGit = {"docs", "src/nested"}; state.focusedPane = "terminal";
     state.terminals = {{"codex", "Codex", path}, {"claude", "Claude Code", path}, {"shell", "確認用", path}}; state.activeTerminal = "claude";
     state.defaultShell = poppy::TerminalShell::GitBash; state.terminals[2].shell = poppy::TerminalShell::GitBash;
+    state.terminals[0].aiState = poppy::AiState::Completed; state.terminals[1].aiState = poppy::AiState::Waiting; state.terminals[1].aiUnread = true;
     state.tabs = {{path + "\\日本語's file.cpp", false, {42, 17, 30, 50, false}, {20, 3, 2, 11, true}},
                   {path + "\\deleted.cpp", true, {5, 2, 1, 7, false}, {50, 4, 6, 14, true}}};
     state.tabs[0].pinned = true; state.tabs[0].displayed = true; state.tabs[1].group = 1; state.tabs[1].displayed = true;

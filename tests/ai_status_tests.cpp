@@ -34,6 +34,20 @@ void transitions(){
     check(status.state==AiState::Running && status.activity=="completed? approval?","Activity text inferred a state");
     check(status.changedAt==12,"Activity changed the transition timestamp");
 }
+void restart(){
+    // A reattached host replays its current state to the restarted UI.
+    AiStatus seen; seen.restore(AiState::Completed,false);
+    seen.apply(event(R"({"status":"completed","activityText":"done"})"),1,false);
+    check(seen.state==AiState::Completed && seen.detected && !seen.unread && seen.activity=="done","Replay after restart marked a seen turn unread");
+    AiStatus unseen; unseen.restore(AiState::Waiting,true);
+    unseen.apply(event(R"({"status":"waiting"})"),1,false);
+    check(unseen.unread,"Restart lost an unseen notification");
+    AiStatus moved; moved.restore(AiState::Running,false);
+    moved.apply(event(R"({"status":"completed"})"),1,false);
+    check(moved.unread,"A turn finished during restart was not notified");
+    AiStatus idle; idle.restore(AiState::Idle,true);
+    check(!idle.detected && !idle.unread,"An idle restore was detected");
+}
 void aggregation(){
     AiStatus complete,running,waiting,paused,shell;
     complete.apply(event(R"({"status":"completed"})"),1,false);
@@ -103,4 +117,4 @@ void validation(){
     check(parseAiEvent(id,false,"{\"status\":\"running\",\"activityText\":"+jsonString("quotes \" slash \\ newline\n")+"}").has_value(),"Escaped JSON was rejected");
 }
 }
-int main(){try{transitions();aggregation();activityAggregation();validation();delivery();std::cout<<"AI status tests passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{transitions();restart();aggregation();activityAggregation();validation();delivery();std::cout<<"AI status tests passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

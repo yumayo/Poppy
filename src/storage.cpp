@@ -21,6 +21,8 @@ constexpr const char* terminalHosts =
     "CREATE TABLE IF NOT EXISTS terminal_hosts (terminal_id TEXT PRIMARY KEY, host_session TEXT NOT NULL);";
 constexpr const char* terminalPins =
     "CREATE TABLE IF NOT EXISTS terminal_pins (terminal_id TEXT PRIMARY KEY, pinned INTEGER NOT NULL);";
+constexpr const char* terminalAi =
+    "CREATE TABLE IF NOT EXISTS terminal_ai (terminal_id TEXT PRIMARY KEY, state INTEGER NOT NULL, unread INTEGER NOT NULL);";
 constexpr const char* fileComparisons =
     "CREATE TABLE IF NOT EXISTS file_comparisons (position INTEGER PRIMARY KEY, path TEXT NOT NULL);";
 constexpr const char* projectViews =
@@ -190,7 +192,7 @@ void projectSchema(Database& db) {
         "CREATE TABLE IF NOT EXISTS tabs (position INTEGER PRIMARY KEY, path TEXT NOT NULL, diff INTEGER NOT NULL,"
         " file_top INTEGER NOT NULL, file_left INTEGER NOT NULL, file_anchor INTEGER NOT NULL, file_caret INTEGER NOT NULL, file_after INTEGER NOT NULL,"
         " diff_top INTEGER NOT NULL, diff_left INTEGER NOT NULL, diff_anchor INTEGER NOT NULL, diff_caret INTEGER NOT NULL, diff_after INTEGER NOT NULL, pinned INTEGER NOT NULL);"
-        "CREATE TABLE IF NOT EXISTS expanded (path TEXT PRIMARY KEY);") + projectViews + splitViews + projectConnection + gitComparisons + wrappedViews + wrappedDiffViews + comparisonRepositories + terminalShells + contentSearchState + dockViews + terminalHosts + fileComparisons + terminalPins + largeFileViews + largeFileEnds).c_str(), {
+        "CREATE TABLE IF NOT EXISTS expanded (path TEXT PRIMARY KEY);") + projectViews + splitViews + projectConnection + gitComparisons + wrappedViews + wrappedDiffViews + comparisonRepositories + terminalShells + contentSearchState + dockViews + terminalHosts + fileComparisons + terminalPins + largeFileViews + largeFileEnds + terminalAi).c_str(), {
         "ALTER TABLE session ADD COLUMN diff_inline INTEGER NOT NULL DEFAULT 0;"
         "UPDATE session SET diff_inline=COALESCE((SELECT diff_inline FROM tabs WHERE diff<>0"
         " ORDER BY (position=(SELECT active_tab FROM session WHERE id=1)) DESC,position LIMIT 1),0);"
@@ -199,7 +201,7 @@ void projectSchema(Database& db) {
         "ALTER TABLE tabs DROP COLUMN file_inline;"
         "ALTER TABLE tabs DROP COLUMN diff_inline;",
         "ALTER TABLE session ADD COLUMN git_tree INTEGER NOT NULL DEFAULT 0;",
-        "ALTER TABLE tabs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;", projectViews, splitViews, projectConnection, gitComparisons, wrappedViews, wrappedDiffViews, comparisonRepositories, terminalShells, contentSearchState, dockViews, terminalHosts, fileComparisons, terminalPins, largeFileViews, largeFileEnds});
+        "ALTER TABLE tabs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;", projectViews, splitViews, projectConnection, gitComparisons, wrappedViews, wrappedDiffViews, comparisonRepositories, terminalShells, contentSearchState, dockViews, terminalHosts, fileComparisons, terminalPins, largeFileViews, largeFileEnds, terminalAi});
 }
 }
 struct Storage::Impl {
@@ -335,6 +337,12 @@ std::optional<ProjectSession> Storage::loadProject(const std::string& key, const
     while (shells.row()) for (auto& terminal : state.terminals) if (terminal.id == shells.text(0)) { terminal.shell = readShell(shells.number(1)); break; }
     Statement pins(db, "SELECT terminal_id,pinned FROM terminal_pins");
     while (pins.row()) for (auto& terminal : state.terminals) if (terminal.id == pins.text(0)) { terminal.pinned = pins.number(1) != 0; break; }
+    Statement ai(db, "SELECT terminal_id,state,unread FROM terminal_ai");
+    while (ai.row()) for (auto& terminal : state.terminals) if (terminal.id == ai.text(0)) {
+        const auto value = ai.number(1);
+        if (value >= 0 && value < static_cast<sqlite3_int64>(AiState::Count) && value != static_cast<sqlite3_int64>(AiState::Unknown)) { terminal.aiState = static_cast<AiState>(value); terminal.aiUnread = ai.number(2) != 0; }
+        break;
+    }
     // Projects predating terminal persistence still receive their initial shell.
     if (!hasViewState && state.terminals.empty()) state.terminals.push_back({"shell-1", "Shell", path});
     if (std::none_of(state.terminals.begin(), state.terminals.end(), [&](const SavedTerminal& terminal) { return terminal.id == state.activeTerminal; })) state.activeTerminal = state.terminals.empty() ? std::string{} : state.terminals.front().id;
@@ -403,7 +411,7 @@ void Storage::saveProject(const std::string& key, const std::string& path, const
     }
     Statement expanded(db, "INSERT OR IGNORE INTO expanded VALUES(?)");
     for (const auto& value : state.expanded) { expanded.text(1, value); expanded.run(); expanded.reset(); }
-    db.exec("DELETE FROM terminals; DELETE FROM git_collapsed; DELETE FROM terminal_shells; DELETE FROM terminal_hosts; DELETE FROM terminal_pins;");
+    db.exec("DELETE FROM terminals; DELETE FROM git_collapsed; DELETE FROM terminal_shells; DELETE FROM terminal_hosts; DELETE FROM terminal_pins; DELETE FROM terminal_ai;");
     Statement settings(db, "INSERT OR REPLACE INTO terminal_settings VALUES(1,?)");
     settings.number(1, static_cast<int>(state.defaultShell)); settings.run();
     Statement views(db, "INSERT OR REPLACE INTO view_state VALUES(1,?,?,?,?,?,?,?,?)");
@@ -413,6 +421,7 @@ void Storage::saveProject(const std::string& key, const std::string& path, const
     Statement shell(db, "INSERT INTO terminal_shells VALUES(?,?)");
     Statement host(db, "INSERT INTO terminal_hosts VALUES(?,?)");
     Statement pin(db, "INSERT INTO terminal_pins VALUES(?,?)");
+    Statement ai(db, "INSERT INTO terminal_ai VALUES(?,?,?)");
     for (size_t i = 0; i < state.terminals.size(); ++i) {
         const auto& value = state.terminals[i];
         if (value.id.empty() || value.id.size() > 64 || value.name.size() > 512 || (!value.hostSession.empty() && !validNotificationId(value.hostSession))) throw std::runtime_error("Invalid terminal configuration");
@@ -420,6 +429,7 @@ void Storage::saveProject(const std::string& key, const std::string& path, const
         shell.text(1, value.id); shell.number(2, static_cast<int>(value.shell)); shell.run(); shell.reset();
         host.text(1, value.id); host.text(2, value.hostSession); host.run(); host.reset();
         pin.text(1, value.id); pin.number(2, value.pinned); pin.run(); pin.reset();
+        if (value.aiState && *value.aiState != AiState::Unknown && *value.aiState != AiState::Count) { ai.text(1, value.id); ai.number(2, static_cast<int>(*value.aiState)); ai.number(3, value.aiUnread); ai.run(); ai.reset(); }
     }
     Statement collapsed(db, "INSERT OR IGNORE INTO git_collapsed VALUES(?)");
     for (const auto& value : state.collapsedGit) { collapsed.text(1, value); collapsed.run(); collapsed.reset(); }

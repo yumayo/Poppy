@@ -1,4 +1,5 @@
 #pragma once
+#include "ai_status.h"
 #include "git_history.h"
 #include "content_search.h"
 #include "terminal_profile.h"
@@ -47,6 +48,9 @@ struct SavedTerminal {
     TerminalShell shell = TerminalShell::PowerShell;
     std::string hostSession = {};
     bool pinned = false;
+    // Last AI state reported by the hook and whether it was still unseen.
+    std::optional<AiState> aiState = std::nullopt;
+    bool aiUnread = false;
 };
 struct SavedSearch {
     std::string query, status = "Type to search this project.";

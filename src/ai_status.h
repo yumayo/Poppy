@@ -46,6 +46,12 @@ struct AiStatus {
     uint64_t changedAt = 0;
     bool apply(const AiEvent& event, uint64_t now, bool visible);
     void acknowledge() { unread = false; }
+    // Seeds the state saved before a restart so the host's replay of the same
+    // state does not count as a new, unseen turn.
+    void restore(AiState saved, bool savedUnread) {
+        if (saved == AiState::Unknown || saved == AiState::Count) return;
+        state = saved; detected = saved != AiState::Idle; unread = detected && savedUnread;
+    }
 };
 struct AiSummary {
     AiState state = AiState::Idle;

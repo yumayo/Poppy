@@ -29,6 +29,8 @@ void TerminalPane::add(SavedTerminal configuration, bool reconnect) {
     session->terminal->setSessionIdentity(session->configuration.hostSession);
     session->terminal->setDpi(dpi_); session->terminal->setDirectory(directory_.wsl() ? windowsProcessDirectory() : fs::u8path(session->configuration.directory));
     if (directory_.wsl()) session->terminal->setDisplayDirectory(wide(session->configuration.directory) + L" · WSL · " + wide(directory_.location().distro));
+    // Only a reattached host replays the state the user may already have seen.
+    if (reconnect && hadHost && session->configuration.aiState) session->ai.restore(*session->configuration.aiState, session->configuration.aiUnread);
     auto ptr = session.get();
     session->terminal->notificationError = [this, ptr](const std::string& code) {
         std::wstring message;
@@ -157,7 +159,15 @@ void TerminalPane::restore(const ProjectSession& state) {
     const auto found=std::find_if(sessions_.begin(),sessions_.end(),[&](const auto& s){return s->configuration.id==state.activeTerminal;});
     select(found==sessions_.end()?0:static_cast<size_t>(found-sessions_.begin()));
 }
-void TerminalPane::snapshot(ProjectSession& state) const { state.terminals.clear();for(const auto& s:sessions_)state.terminals.push_back(s->configuration);state.activeTerminal=activeSessionId(); state.terminalRatio = ratio_; state.defaultShell = defaultShell_; }
+void TerminalPane::snapshot(ProjectSession& state) const {
+    state.terminals.clear();
+    for(const auto& s:sessions_) {
+        auto saved = s->configuration;
+        saved.aiState = s->ai.detected && s->ai.state != AiState::Unknown ? std::optional<AiState>(s->ai.state) : std::nullopt;
+        saved.aiUnread = s->ai.unread;
+        state.terminals.push_back(std::move(saved));
+    }
+    state.activeTerminal=activeSessionId(); state.terminalRatio = ratio_; state.defaultShell = defaultShell_; }
 bool TerminalPane::apply(const AiEvent& event) {
     for(size_t i=0;i<sessions_.size();++i) if(sessions_[i]->notificationId==event.sessionId) {
         const bool visible=sessions_[i]->configuration.displayed && (dockParent_ ? IsWindowVisible(sessions_[i]->terminal->window()) : IsWindowVisible(window_)) && GetForegroundWindow()==GetAncestor(window_,GA_ROOT) && !IsIconic(GetAncestor(window_,GA_ROOT));
