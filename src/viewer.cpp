@@ -654,7 +654,9 @@ void Viewer::scrollbars(bool followTail) {
         const int rows = document_ ? static_cast<int>(rowCount()) : 0;
         // All Changes keeps a filename above the last source row. Text-only
         // message popups retain their compact scroll range.
-        const int pinned = diff_ && rows && diff_->fileForRow(diffRow(rows - 1), inlineView_) ? 1 : 0;
+        // A tree header may pin several rows; the deepest file sets the bound.
+        int pinned = diff_ && rows && diff_->fileForRow(diffRow(rows - 1), inlineView_) ? 1 : 0;
+        if (pinned && diff_->tree) for (const auto& file : diff_->files) pinned = std::max(pinned, static_cast<int>(diff_->headerRows(file)));
         scrollRange_ = {rows, pageRows, document_ && !textOnly_, pinned};
         top_ = followTail ? scrollRange_.maximumTop() : std::clamp(top_, 0, scrollRange_.maximumTop());
         left_ = std::clamp(left_, 0, std::max(0, cols - pageCols));
@@ -773,7 +775,7 @@ void Viewer::scroll(int vertical, int horizontal) {
 void Viewer::extendSelection(int x, int y) {
     selectionPoint_ = {x, y};
     const auto rect = contentRect();
-    const int top = contentTop() + (stickyFile() ? cellHeight_ : 0);
+    const int top = contentTop() + stickyRows() * cellHeight_;
     if (rect.bottom <= top) return;
     if (columnDragging_) { extendColumns(x, std::clamp(y, top, static_cast<int>(rect.bottom) - 1)); return; }
     // Hit-test the visible edge; the timer brings further rows into view.
@@ -830,7 +832,7 @@ void Viewer::extendColumns(int x, int y) {
 void Viewer::scrollSelection() {
     if (!selecting_ || GetCapture() != window_) { stopSelection(); return; }
     const auto rect = contentRect();
-    const int rows = selectionScrollRows(selectionPoint_.y, contentTop() + (stickyFile() ? cellHeight_ : 0), rect.bottom, cellHeight_);
+    const int rows = selectionScrollRows(selectionPoint_.y, contentTop() + stickyRows() * cellHeight_, rect.bottom, cellHeight_);
     if (!rows) return;
     const int previous = top_;
     top_ += rows; scrollbars();
@@ -845,7 +847,7 @@ void Viewer::stopSelection() {
 size_t Viewer::position(int x, int y, bool* trailing, WordRange* word) const {
     if (trailing) *trailing = false;
     if (!document_ || !rowCount()) return 0;
-    if (stickyFile()) y = std::max(y, contentTop() + cellHeight_);
+    if (const int sticky = stickyRows()) y = std::max(y, contentTop() + sticky * cellHeight_);
     const size_t visualRow = std::min(rowCount() - 1, static_cast<size_t>(std::max(0, (y - contentTop()) / cellHeight_ + top_)));
     int origin = textGutter();
     WrappedRow wrapped;
@@ -1049,7 +1051,7 @@ void Viewer::revealRange(TextMatch match) {
         row = diff_->rowForLine(source, after_, inlineView_); line = diff_->line(source); offset = diff_->offset(source);
     }
     if (wrapping()) row = diff_ ? diffLayout_.rowForOffset(*diff_, row, match.begin - offset, after_) : textLayout_.rowForOffset(*document_, match.begin);
-    if (static_cast<int>(row) < top_ + (stickyFile() ? 1 : 0) || static_cast<int>(row) >= top_ + visibleRows())
+    if (static_cast<int>(row) < top_ + stickyRows() || static_cast<int>(row) >= top_ + visibleRows())
         top_ = std::max(0, static_cast<int>(row) - std::max(1, visibleRows() / 2));
     if (!wrapping()) {
         int column = 0;
@@ -1096,7 +1098,7 @@ POINT Viewer::caretPoint(size_t caret, bool trailing) const {
 }
 RECT Viewer::inputRect() const {
     const auto rect = contentRect();
-    return {textGutter() + (splitDiff() ? rect.right / 2 + 1 : 0), contentTop() + (stickyFile() ? cellHeight_ : 0), rect.right, rect.bottom};
+    return {textGutter() + (splitDiff() ? rect.right / 2 + 1 : 0), contentTop() + stickyRows() * cellHeight_, rect.right, rect.bottom};
 }
 void Viewer::caretPosition(bool reveal) {
     if (csv_.active()) return;
@@ -1110,7 +1112,7 @@ void Viewer::caretPosition(bool reveal) {
     auto point = caretPoint();
     if (reveal) {
         const auto r = contentRect();
-        const int top = contentTop() + (stickyFile() ? cellHeight_ : 0);
+        const int top = contentTop() + stickyRows() * cellHeight_;
         const int origin = textGutter() + (splitDiff() ? r.right / 2 + 1 : 0);
         if (point.y < top) top_ -= (top - point.y + cellHeight_ - 1) / cellHeight_;
         else if (point.y + cellHeight_ > r.bottom) top_ += (point.y + cellHeight_ - r.bottom + cellHeight_ - 1) / cellHeight_;
@@ -1259,7 +1261,7 @@ void Viewer::paintGitMarks() {
     const auto thumb = Scrollbars::thumbRect(window_, SB_VERT);
     // Exclude the row covered by a sticky filename; include a partial bottom
     // row because its change background is still visible in the editor.
-    const size_t first = static_cast<size_t>(top_ + (stickyFile() ? 1 : 0));
+    const size_t first = static_cast<size_t>(top_ + stickyRows());
     const size_t last = static_cast<size_t>(top_ + std::max(0, (static_cast<int>(r.bottom) - contentTop() + cellHeight_ - 1) / cellHeight_));
     ChangeMarkVisibility visibility{first, last, thumb.top, thumb.bottom};
     const ChangeMarkViewport viewport{first, last, static_cast<int>(thumb.bottom - thumb.top)};
@@ -1442,16 +1444,33 @@ void Viewer::paint() {
             if (const auto file = body < r.bottom ? stickyFile() : nullptr) {
                 // Paint after both panes so the filename stays fixed across
                 // wrapping and horizontal scrolling, above all source cells.
-                const int bottom = std::min(body + cellHeight_, static_cast<int>(r.bottom));
+                const int count = static_cast<int>(diff_->headerRows(*file));
+                const int bottom = std::min(body + count * cellHeight_, static_cast<int>(r.bottom));
                 dc.fill({0, body, r.right, bottom}, panel);
-                dc.label({14, body, r.right - 12, bottom}, wide(file->path), accent);
+                if (!diff_->tree) dc.label({14, body, r.right - 12, bottom}, wide(file->path), accent);
+                else {
+                    // One row per directory, then the filename, indented like the tree.
+                    const int indent = MulDiv(16, dpi_, 96);
+                    const std::string_view path = file->path;
+                    size_t begin = 0;
+                    for (int level = 0; level < count; ++level) {
+                        const int y = body + level * cellHeight_;
+                        if (y >= bottom) break;
+                        auto end = level + 1 < count ? path.find('/', begin) : path.npos;
+                        while (end == begin && level + 1 < count) { begin = end + 1; end = path.find('/', begin); }
+                        const auto name = path.substr(begin, end == path.npos ? path.npos : end - begin);
+                        dc.label({14 + level * indent, y, r.right - 12, std::min(y + cellHeight_, bottom)}, wide(name), level + 1 < count ? foreground : accent);
+                        if (end == path.npos) break;
+                        begin = end + 1;
+                    }
+                }
                 dc.fill({0, bottom - 1, r.right, bottom}, border);
             }
         }
         if (edit_ && columnRanges_.empty() && caretVisible_ && GetFocus() == window_ && ime_.text().text.empty()) {
             const auto point = caretPoint();
             const RECT caret{point.x, point.y, point.x + 2, point.y + cellHeight_};
-            const RECT bodyRect{textGutter() + (splitDiff() ? middle + 1 : 0), body + (stickyFile() ? cellHeight_ : 0), r.right, r.bottom};
+            const RECT bodyRect{textGutter() + (splitDiff() ? middle + 1 : 0), body + stickyRows() * cellHeight_, r.right, r.bottom};
             RECT clipped{};
             if (IntersectRect(&clipped, &caret, &bodyRect)) dc.fill(clipped, foreground);
         }
@@ -1519,7 +1538,7 @@ LRESULT Viewer::handle(UINT m, WPARAM a, LPARAM b) {
         const POINT point{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
         if (!document_) return 0;
         if (html_.active() || csv_.active()) return 0;
-        if (point.y < contentTop() + (stickyFile() ? cellHeight_ : 0)) return 0;
+        if (point.y < contentTop() + stickyRows() * cellHeight_) return 0;
         if (point.x >= contentRect().right || point.y >= contentRect().bottom || !rowCount()) return 0;
         stopSelection(); clearColumns(); ime_.cancel(window_);
         revealFind_ = false;

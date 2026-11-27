@@ -39,6 +39,10 @@ struct DiffDocument {
     DiffRow displayRow(size_t index, bool inlineView) const;
     const DiffFile* fileForRow(size_t index, bool inlineView) const;
     const DiffDirectory* directoryForRow(size_t index, bool inlineView) const;
+    // The file a pinned header names: a directory row belongs to the next file.
+    const DiffFile* headerFileForRow(size_t index, bool inlineView) const;
+    // Pinned header rows for a file: its directories plus its filename in a tree.
+    size_t headerRows(const DiffFile& file) const { return tree ? file.depth + 1 : 1; }
     size_t rowForLine(DiffLine source, bool after, bool inlineView) const;
     // Maps a visible text range in the patch to an inline row, excluding metadata and +/- prefixes.
     std::optional<size_t> inlineRowForText(size_t begin, size_t end) const;

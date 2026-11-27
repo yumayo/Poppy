@@ -144,6 +144,12 @@ const DiffDirectory* DiffDocument::directoryForRow(size_t index, bool inlineView
     const auto it = std::lower_bound(directories.begin(), directories.end(), splitRow, [](const DiffDirectory& directory, size_t row) { return directory.row < row; });
     return it != directories.end() && it->row == splitRow ? &*it : nullptr;
 }
+const DiffFile* DiffDocument::headerFileForRow(size_t index, bool inlineView) const {
+    if (!directoryForRow(index, inlineView)) return fileForRow(index, inlineView);
+    const size_t splitRow = inlineView ? inlineOrder[index] / 2 : index;
+    const auto it = std::upper_bound(files.begin(), files.end(), splitRow, [](size_t row, const DiffFile& file) { return row < file.row; });
+    return it == files.end() ? nullptr : &*it;
+}
 size_t DiffDocument::rowForLine(DiffLine source, bool after, bool inlineView) const {
     if (!source.number) return 0;
     for (size_t i = 0; i < rowCount(inlineView); ++i) {

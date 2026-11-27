@@ -859,6 +859,18 @@ void treeHeadings() {
         for (size_t k = 0; k < static_cast<size_t>(directory); ++k)
             check(diff.directoryForRow(file.row - 1 - k, false), "A directory row is not directly above its first file");
     }
+    for (const bool inlineView : {false, true}) for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
+        // Pinned headers name the file below a directory row, with one row per level.
+        const auto file = diff.headerFileForRow(i, inlineView);
+        check(file && (diff.directoryForRow(i, inlineView) ? file == diff.fileForRow(i + 1, inlineView) || diff.directoryForRow(i + 1, inlineView) : file == diff.fileForRow(i, inlineView)),
+            "A pinned header named a different file than the rows below it");
+        if (diff.directoryForRow(i, inlineView)) {
+            size_t next = i; while (diff.directoryForRow(next, inlineView)) ++next;
+            check(file == diff.fileForRow(next, inlineView), "A directory row pinned the previous file");
+        }
+    }
+    check(diff.headerRows(diff.files[0]) == 3 && diff.headerRows(diff.files[4]) == 1 && flat.headerRows(flat.files[0]) == 1,
+        "Pinned tree headers need one row per directory plus the filename");
     for (const bool inlineView : {false, true}) {
         std::string expected, actual;
         for (size_t i = 0; i < flat.rowCount(inlineView); ++i) { const auto row = flat.displayRow(i, inlineView); expected += std::to_string(row.heading) + ":" + std::to_string(row.after.number) + ","; }
