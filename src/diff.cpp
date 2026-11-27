@@ -138,6 +138,12 @@ const DiffFile* DiffDocument::fileForRow(size_t index, bool inlineView) const {
     const auto it = std::upper_bound(files.begin(), files.end(), splitRow, [](size_t row, const DiffFile& file) { return row < file.row; });
     return it == files.begin() ? nullptr : &*std::prev(it);
 }
+const DiffDirectory* DiffDocument::directoryForRow(size_t index, bool inlineView) const {
+    if (directories.empty() || index >= rowCount(inlineView)) return nullptr;
+    const size_t splitRow = inlineView ? inlineOrder[index] / 2 : index;
+    const auto it = std::lower_bound(directories.begin(), directories.end(), splitRow, [](const DiffDirectory& directory, size_t row) { return directory.row < row; });
+    return it != directories.end() && it->row == splitRow ? &*it : nullptr;
+}
 size_t DiffDocument::rowForLine(DiffLine source, bool after, bool inlineView) const {
     if (!source.number) return 0;
     for (size_t i = 0; i < rowCount(inlineView); ++i) {
@@ -171,7 +177,13 @@ size_t DiffDocument::mapRow(size_t index, bool fromInline, bool toInline, bool a
     if (fromInline == toInline) return index;
     const auto row = displayRow(index, fromInline);
     if (row.heading) {
-        for (size_t i = 0; i < rowCount(toInline); ++i) if (displayRow(i, toInline).heading == row.heading) return i;
+        // Directory rows share their file's heading line; keep the occurrence.
+        size_t occurrence = 0;
+        while (occurrence < index && displayRow(index - occurrence - 1, fromInline).heading == row.heading) ++occurrence;
+        for (size_t i = 0; i < rowCount(toInline); ++i) if (displayRow(i, toInline).heading == row.heading) {
+            while (occurrence && i + 1 < rowCount(toInline) && displayRow(i + 1, toInline).heading == row.heading) { ++i; --occurrence; }
+            return i;
+        }
     }
     if (!(after ? row.after.number : row.before.number)) after = !after;
     return rowForLine(after ? row.after : row.before, after, toInline);
@@ -199,7 +211,7 @@ std::string DiffDocument::selectedText(bool after, size_t start, size_t end, boo
 }
 void indexDiff(DiffDocument& d, bool fileHeadings, bool fileDetails) {
     d.patch.language = Language::Plain; indexDocument(d.patch);
-    d.rows.clear(); d.files.clear(); d.inlineOrder.clear(); d.workingLines.clear(); d.maxColumns = 0;
+    d.rows.clear(); d.files.clear(); d.directories.clear(); d.tree = false; d.inlineOrder.clear(); d.workingLines.clear(); d.maxColumns = 0;
     std::vector<DiffLine> removed, added;
     auto flush = [&] {
         const size_t first = d.rows.size();
@@ -315,6 +327,54 @@ void hideDiffFiles(DiffDocument& document, const std::vector<std::string>& paths
     indexDiff(document, true);
 }
 
+void treeDiffFiles(DiffDocument& document) {
+    if (document.tree) return;
+    document.tree = true;
+    if (document.files.empty()) return;
+    // New directory rows before each file heading, as (depth, name).
+    std::vector<std::vector<std::pair<uint32_t, std::string>>> inserted(document.files.size());
+    std::vector<std::string_view> previous;
+    for (size_t i = 0; i < document.files.size(); ++i) {
+        auto& file = document.files[i];
+        std::vector<std::string_view> parts;
+        const std::string_view path = file.path;
+        for (size_t begin = 0, slash; (slash = path.find('/', begin)) != path.npos; begin = slash + 1)
+            if (slash > begin) parts.push_back(path.substr(begin, slash - begin));
+        size_t common = 0;
+        while (common < parts.size() && common < previous.size() && parts[common] == previous[common]) ++common;
+        for (size_t depth = common; depth < parts.size(); ++depth) inserted[i].emplace_back(static_cast<uint32_t>(depth), std::string(parts[depth]));
+        file.depth = static_cast<uint32_t>(parts.size());
+        previous = std::move(parts);
+    }
+    std::vector<DiffRow> rows; rows.reserve(document.rows.size() + document.files.size());
+    std::vector<uint32_t> positions(document.rows.size());
+    std::vector<size_t> firstDirectory(document.files.size());
+    for (size_t row = 0, file = 0; row < document.rows.size(); ++row) {
+        if (file < document.files.size() && document.files[file].row == row) {
+            firstDirectory[file] = rows.size();
+            for (auto& directory : inserted[file]) {
+                document.directories.push_back({rows.size(), std::move(directory.second), directory.first});
+                rows.push_back({{}, {}, false, document.rows[row].heading});
+            }
+            document.files[file].row = rows.size();
+            ++file;
+        }
+        positions[row] = static_cast<uint32_t>(rows.size());
+        rows.push_back(document.rows[row]);
+    }
+    std::vector<uint32_t> order; order.reserve(document.inlineOrder.size() + document.directories.size());
+    size_t file = 0;
+    for (const auto entry : document.inlineOrder) {
+        const auto row = positions[entry / 2];
+        while (file < document.files.size() && document.files[file].row <= row) {
+            for (size_t directory = firstDirectory[file]; directory < document.files[file].row; ++directory) order.push_back(static_cast<uint32_t>(directory * 2));
+            ++file;
+        }
+        order.push_back(row * 2 + entry % 2);
+    }
+    document.rows = std::move(rows); document.inlineOrder = std::move(order);
+}
+
 void limitDiffContext(DiffDocument& document, size_t context) {
     std::vector<bool> keep(document.rows.size());
     size_t remaining = 0;
@@ -345,6 +405,7 @@ void limitDiffContext(DiffDocument& document, size_t context) {
         document.inlineOrder[count++] = positions[entry / 2] * 2 + entry % 2;
     document.inlineOrder.resize(count);
     for (auto& file : document.files) file.row = positions[file.row];
+    for (auto& directory : document.directories) directory.row = positions[directory.row];
     updateDiffColumns(document);
 }
 

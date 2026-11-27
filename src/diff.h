@@ -11,12 +11,19 @@ struct DiffLine {
     LexState state = LexState::Normal;
 };
 struct DiffRow { DiffLine before, after; bool changed = false; uint32_t heading = 0; };
-struct DiffFile { size_t row = 0; std::string path; };
+// Tree headings indent a file under directory rows by its directory depth.
+struct DiffFile { size_t row = 0; std::string path; uint32_t depth = 0; };
+// A directory row repeats the next file's heading line, so it moves with that
+// file through Split/Inline mapping, context filtering and search.
+struct DiffDirectory { size_t row = 0; std::string name; uint32_t depth = 0; };
 struct DiffDocument {
     Document patch;
     std::vector<DiffRow> rows;
     // File boundaries in split-row order, separate from other metadata headings.
     std::vector<DiffFile> files;
+    // Directory heading rows in split-row order, present only after treeDiffFiles.
+    std::vector<DiffDirectory> directories;
+    bool tree = false;
     // Split row index * 2, plus 1 for its added line. Context appears once.
     std::vector<uint32_t> inlineOrder;
     uint32_t maxColumns = 0;
@@ -31,6 +38,7 @@ struct DiffDocument {
     size_t rowCount(bool inlineView) const { return inlineView ? inlineOrder.size() : rows.size(); }
     DiffRow displayRow(size_t index, bool inlineView) const;
     const DiffFile* fileForRow(size_t index, bool inlineView) const;
+    const DiffDirectory* directoryForRow(size_t index, bool inlineView) const;
     size_t rowForLine(DiffLine source, bool after, bool inlineView) const;
     // Maps a visible text range in the patch to an inline row, excluding metadata and +/- prefixes.
     std::optional<size_t> inlineRowForText(size_t begin, size_t end) const;
@@ -44,6 +52,10 @@ void indexDiff(DiffDocument& document, bool fileHeadings = false, bool fileDetai
 void orderDiffFiles(DiffDocument& document, const std::vector<std::string>& paths);
 // Remove complete file patches, including headings and metadata, then reindex.
 void hideDiffFiles(DiffDocument& document, const std::vector<std::string>& paths);
+// Show file headings as a tree: insert a heading row for each directory that
+// differs from the previous file's and indent filenames by their depth. Apply
+// after ordering/hiding files and before limiting context.
+void treeDiffFiles(DiffDocument& document);
 // Limit a read-only comparison to changes and nearby unchanged source lines.
 // Apply after ordering/hiding files. Keep the full patch and its lexer states
 // so omitted lines do not change highlighting, source numbers or byte offsets.

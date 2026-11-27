@@ -1423,10 +1423,21 @@ void Viewer::paint() {
                 if (!change.heading) continue;
                 const int y = body + screenRow * cellHeight_;
                 dc.fill({0, y, r.right, y + cellHeight_}, panel);
+                // Tree headings indent like the Source Control tree.
+                const int indent = MulDiv(16, dpi_, 96);
+                if (const auto directory = diff_->directoryForRow(diffRow(row), inlineView_)) {
+                    dc.label({14 + static_cast<int>(directory->depth) * indent, y, r.right - 12, y + cellHeight_}, wide(directory->name), foreground);
+                    continue;
+                }
                 const auto file = diff_->fileForRow(diffRow(row), inlineView_);
-                const auto text = file && diff_->rows[file->row].heading == change.heading ?
-                    std::string_view(file->path) : document_->line(change.heading - 1);
-                dc.label({14, y, r.right - 12, y + cellHeight_}, wide(text), accent);
+                const bool fileHeading = file && diff_->rows[file->row].heading == change.heading;
+                auto text = fileHeading ? std::string_view(file->path) : document_->line(change.heading - 1);
+                int left = 14;
+                if (diff_->tree && file) {
+                    if (fileHeading) if (const auto slash = text.rfind('/'); slash != text.npos) text.remove_prefix(slash + 1);
+                    left += static_cast<int>(file->depth + (fileHeading ? 0 : 1)) * indent;
+                }
+                dc.label({left, y, r.right - 12, y + cellHeight_}, wide(text), accent);
             }
             if (const auto file = body < r.bottom ? stickyFile() : nullptr) {
                 // Paint after both panes so the filename stays fixed across
@@ -1675,6 +1686,8 @@ size_t poppy::Viewer::documentBytes() const {
         if (edit_) bytes += edit_->document.text.capacity() + edit_->baseline.capacity();
         if (diffBefore_) bytes += diffBefore_->text.capacity() + diffBefore_->lines.capacity() * sizeof(uint32_t) + diffBefore_->states.capacity() * sizeof(LexState);
         for (const auto& file : diff_->files) bytes += file.path.capacity();
+        bytes += diff_->directories.capacity() * sizeof(DiffDirectory);
+        for (const auto& directory : diff_->directories) bytes += directory.name.capacity();
     }
     if (image_) bytes += image_->pixels.capacity() * 2; // CPU pixels and the device bitmap.
     return bytes;
