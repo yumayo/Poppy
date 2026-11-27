@@ -33,10 +33,13 @@ public:
     std::function<void()> connected;
     std::function<void(const TerminalHostUpdate&)> hostStatus;
     std::function<void()> titleChanged;
+    // restored is true for the state carried by the first snapshot after an attach.
+    std::function<void(bool restored)> commandChanged;
     std::function<void(const std::string&)> notificationError;
     std::function<void(const std::wstring&)> launchFailed;
     std::function<void(const std::wstring&)> shutdownFailed;
     const std::string& title() const { return model_.title(); }
+    ShellCommandState commandState() const { return model_.commandState(); }
     HWND window() const { return window_; }
     bool launching() const { return launching_; }
     bool running() const { return !launching_ && running_; }

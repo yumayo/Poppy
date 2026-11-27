@@ -7,6 +7,7 @@
 #include "explorer_clipboard_paths.h"
 #include "text.h"
 #include "file_tail.h"
+#include "terminal_model.h"
 #include <algorithm>
 #include <chrono>
 #include <cerrno>
@@ -895,9 +896,47 @@ void terminals(const std::string& executable) {
     stop("aaaaaaaa"); int status; waitpid(first.pid,&status,0); close(first.master); check(kill(one,0) < 0 && kill(two,0) == 0,"Stopping one terminal affected the other or left a child");
     stop("bbbbbbbb"); waitpid(second.pid,&status,0); close(second.master); check(kill(two,0) < 0,"Terminal descendant survived cleanup");
 }
+// The helper gives a plain login Bash OSC 133 marks: C when a command line
+// runs, D;<status> at the next prompt, and no leftover variables for commands.
+void bashShellIntegration(const std::string& executable) {
+    if (!fs::exists("/bin/bash")) { std::cout << "Bash shell integration test skipped: /bin/bash is missing\n"; return; }
+    Fixture fixture;
+    write(fixture.root/".bash_profile", "PS1='$ '\nPROMPT_COMMAND=\"history -a; $PROMPT_COMMAND\"\n");
+    const auto master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    check(master >= 0 && !grantpt(master) && !unlockpt(master), "Cannot create shell integration PTY");
+    const std::string slave = ptsname(master);
+    const auto child = fork(); check(child >= 0, "Cannot start shell integration fixture");
+    if (!child) {
+        setsid(); const auto tty = open(slave.c_str(),O_RDWR); if (tty < 0 || ioctl(tty,TIOCSCTTY,0)) _exit(126);
+        dup2(tty,0); dup2(tty,1); dup2(tty,2); close(tty); close(master); setenv("HOME", fixture.root.c_str(), 1); unsetenv("PROMPT_COMMAND");
+        execl(executable.c_str(),executable.c_str(),"--terminal",fixture.root.c_str(),"cccccccc","/bin/bash","-l",nullptr); _exit(127);
+    }
+    const std::string input = "true\nfalse\n\necho variables:$(env | grep -c -e POPPY_SHELL -e PROMPT_COMMAND=)\nexit\n";
+    check(::write(master, input.data(), input.size()) == static_cast<ssize_t>(input.size()), "Cannot type into the shell integration fixture");
+    std::string output; char buffer[4096];
+    const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline) {
+        pollfd fd{master, POLLIN, 0}; if (poll(&fd, 1, 100) <= 0) continue;
+        const auto count = read(master, buffer, sizeof(buffer)); if (count <= 0) break;
+        output.append(buffer, static_cast<size_t>(count));
+    }
+    int status = 0; if (waitpid(child,&status,WNOHANG) != child) { kill(child,SIGKILL); waitpid(child,&status,0); }
+    close(master);
+    poppy::TerminalModel model(120, 40); bool succeeded = false, failed = false;
+    for (char ch : output) {
+        model.feed(std::string_view(&ch, 1));
+        succeeded |= model.commandState() == poppy::ShellCommandState::Succeeded; failed |= model.commandState() == poppy::ShellCommandState::Failed;
+    }
+    const auto count = [&](std::string_view text) { size_t n = 0; for (auto p = output.find(text); p != output.npos; p = output.find(text, p + 1)) ++n; return n; };
+    // true, false, echo and exit run; the empty line only redraws the prompt.
+    check(count("\x1b]133;C\x07") == 4, "Bash did not mark each executed command line");
+    check(output.find("\x1b]133;D;0\x07") != output.npos && output.find("\x1b]133;D;1\x07") != output.npos, "Bash did not report exit statuses");
+    check(succeeded && failed, "The terminal model did not follow the Bash command marks");
+    check(output.find("variables:0") != output.npos, "Shell integration variables leaked into commands");
+}
 }
 int main(int argc,char** argv) {
     signal(SIGPIPE,SIG_IGN);
-    try { check(argc == 2,"Expected helper executable argument"); const std::string executable = argv[1]; installation(executable); watching(executable); missingWatchDirectories(executable); watchFailureDetails(executable); watchLimitIdle(executable); creation(executable); batchedListings(executable); files(executable); largeFiles(executable); windowSaves(executable); moving(executable); copying(executable); explorerHistory(executable); repositories(executable); protocolFailures(executable); gitAndCancellation(executable); contentSearch(executable); terminals(executable); std::cout << "WSL helper integration tests passed\n"; }
+    try { check(argc == 2,"Expected helper executable argument"); const std::string executable = argv[1]; installation(executable); watching(executable); missingWatchDirectories(executable); watchFailureDetails(executable); watchLimitIdle(executable); creation(executable); batchedListings(executable); files(executable); largeFiles(executable); windowSaves(executable); moving(executable); copying(executable); explorerHistory(executable); repositories(executable); protocolFailures(executable); gitAndCancellation(executable); contentSearch(executable); terminals(executable); bashShellIntegration(executable); std::cout << "WSL helper integration tests passed\n"; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

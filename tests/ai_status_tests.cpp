@@ -48,6 +48,24 @@ void restart(){
     AiStatus idle; idle.restore(AiState::Idle,true);
     check(!idle.detected && !idle.unread,"An idle restore was detected");
 }
+void indicator(){
+    using poppy::ShellCommandState; using poppy::ShellCommandStatus;
+    AiStatus none;
+    check(terminalIndicator(none,{})==AiState::Idle,"A shell without commands showed a state");
+    check(terminalIndicator(none,{ShellCommandState::Running,5})==AiState::Running,"A running command did not spin");
+    check(terminalIndicator(none,{ShellCommandState::Succeeded,6})==AiState::Completed,"A successful command was not completed");
+    check(terminalIndicator(none,{ShellCommandState::Failed,6})==AiState::Failed,"A failed command was not failed");
+    // An AI CLI is itself the running shell command; its hooks are more specific.
+    AiStatus ai; ai.apply(event(R"({"status":"waiting"})"),7,true);
+    check(terminalIndicator(ai,{ShellCommandState::Running,5})==AiState::Waiting,"A running command hid the AI inside it");
+    AiStatus repeated; repeated.apply(event(R"({"status":"none"})"),7,true);
+    check(terminalIndicator(repeated,{ShellCommandState::Running,5})==AiState::Idle,"An idle AI inside a command showed the command spinner");
+    check(terminalIndicator(ai,{ShellCommandState::Succeeded,9})==AiState::Completed,"The AI hid a later command result");
+    check(terminalIndicator(ai,{ShellCommandState::Running,9})==AiState::Running,"The AI hid a later command");
+    // Both states restored after a restart: prefer the AI's.
+    AiStatus restored; restored.restore(AiState::Waiting,false);
+    check(terminalIndicator(restored,{ShellCommandState::Running,0})==AiState::Waiting,"A restored command hid the restored AI");
+}
 void aggregation(){
     AiStatus complete,running,waiting,paused,shell;
     complete.apply(event(R"({"status":"completed"})"),1,false);
@@ -117,4 +135,4 @@ void validation(){
     check(parseAiEvent(id,false,"{\"status\":\"running\",\"activityText\":"+jsonString("quotes \" slash \\ newline\n")+"}").has_value(),"Escaped JSON was rejected");
 }
 }
-int main(){try{transitions();restart();aggregation();activityAggregation();validation();delivery();std::cout<<"AI status tests passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{transitions();restart();indicator();aggregation();activityAggregation();validation();delivery();std::cout<<"AI status tests passed\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

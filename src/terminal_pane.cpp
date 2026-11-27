@@ -47,6 +47,10 @@ void TerminalPane::add(SavedTerminal configuration, bool reconnect) {
         if (error) error(ptr->configuration.id + ":terminal-stop-failed", L"ターミナル終了エラー · " + sessionName(*ptr), message);
     };
     session->terminal->titleChanged = [this] { layout(); };
+    session->terminal->commandChanged = [this, ptr](bool restored) {
+        ptr->command = {ptr->terminal->commandState(), restored ? 0 : GetTickCount64()};
+        InvalidateRect(window_, nullptr, FALSE); if (changed) changed();
+    };
     session->terminal->focused = [this, ptr] {
         const auto found = std::find_if(sessions_.begin(), sessions_.end(), [ptr](const auto& s) { return s.get() == ptr; });
         if (found != sessions_.end()) {
@@ -68,7 +72,7 @@ void TerminalPane::add(SavedTerminal configuration, bool reconnect) {
         }
     };
     session->terminal->starting = [this,ptr]() -> Terminal::StartupTask {
-        ptr->ai = {}; ptr->notificationError.clear(); ptr->reportedErrors.clear();
+        ptr->ai = {}; ptr->command = {}; ptr->notificationError.clear(); ptr->reportedErrors.clear();
         const auto directory = directory_.at(ptr->configuration.directory);
         const auto provider = provider_; const auto shell = ptr->configuration.shell; const auto tool = ptr->wslTool;
         const auto token = directory.wsl() ? newSessionId() : std::string{};
@@ -87,10 +91,7 @@ void TerminalPane::add(SavedTerminal configuration, bool reconnect) {
                 options.command = terminalShellCommand(shell, system);
                 try { auto launch = defaultWslTerminalEvents(); options.eventCommand = std::move(launch.command); options.eventInput = std::move(launch.input); }
                 catch (...) { /* A Windows shell remains usable without WSL. */ }
-                if (shell == TerminalShell::GitBash) {
-                    options.environment.emplace_back(L"CHERE_INVOKING", L"1");
-                    options.environment.emplace_back(L"MSYSTEM", L"MINGW64");
-                }
+                for (auto& value : terminalShellEnvironment(shell)) options.environment.push_back(std::move(value));
             }
             return options;
         };
@@ -100,7 +101,9 @@ void TerminalPane::add(SavedTerminal configuration, bool reconnect) {
         if (events_ && registered) events_->remove(ptr->notificationId);
         ptr->notificationId.clear();
         if (ptr->ai.detected && ptr->ai.state != AiState::Unknown) { ptr->ai.state = AiState::Unknown; ptr->ai.source = AiSource::Process; ptr->ai.confidence = AiConfidence::Unknown; ptr->ai.changedAt = GetTickCount64(); ptr->ai.activity.clear(); ptr->ai.unread = false; }
-        if (registered) { InvalidateRect(window_, nullptr, FALSE); if (changed) changed(); }
+        const bool commandShown = ptr->command.state != ShellCommandState::None;
+        ptr->command = {};
+        if (registered || commandShown) { InvalidateRect(window_, nullptr, FALSE); if (changed) changed(); }
     };
     sessions_.push_back(std::move(session)); select(sessions_.size()-1);
     if (reconnect && hadHost) ptr->terminal->reconnect();
@@ -198,7 +201,7 @@ void TerminalPane::acknowledge() {
 }
 bool TerminalPane::animateAiStatus(bool present) {
     if (dockParent_) {
-        const bool running = std::any_of(sessions_.begin(), sessions_.end(), [](const auto& s) { return s->ai.state == AiState::Running; });
+        const bool running = std::any_of(sessions_.begin(), sessions_.end(), [](const auto& s) { return s->indicator() == AiState::Running; });
         if (running) { InvalidateRect(dockParent_, nullptr, FALSE); if (present) UpdateWindow(dockParent_); }
         return running;
     }
@@ -206,7 +209,7 @@ bool TerminalPane::animateAiStatus(bool present) {
     const auto rects = bounds();
     const int unit = MulDiv(26, dpi_, 96);
     bool running = false;
-    for (size_t i = 0; i < sessions_.size(); ++i) if (sessions_[i]->ai.state == AiState::Running) {
+    for (size_t i = 0; i < sessions_.size(); ++i) if (sessions_[i]->indicator() == AiState::Running) {
         const auto pane = groupBounds(sessions_[i]->configuration.group);
         RECT icon{std::max(rects[i].left, pane.left), 0, std::min<LONG>(rects[i].right, tabsRight(sessions_[i]->configuration.group)), header_};
         if (icon.left >= icon.right) continue;
@@ -224,6 +227,7 @@ std::wstring TerminalPane::description() const {
     for(const auto& s:sessions_) {
         text+=L"\n"+sessionName(*s)+L": "+wide(aiStateName(s->ai.state));
         if(s->ai.changedAt) text+=L" · "+std::to_wstring((GetTickCount64()-s->ai.changedAt)/1000)+L"s ago";
+        if(s->command.state!=ShellCommandState::None) text+=s->command.state==ShellCommandState::Running?L" · command running":s->command.state==ShellCommandState::Succeeded?L" · last command succeeded":L" · last command failed";
         if (s->terminal->running() && !s->notificationError.empty()) text += L" · notifications unavailable: " + s->notificationError;
         else if (s->terminal->running() && !s->notificationId.empty() && !s->terminal->relayRunning()) text += L" · notification relay disconnected";
         text+=s->notificationId.empty()?L" · not connected":s->ai.hookObserved?L" · hook / confirmed":L" · awaiting hook";
@@ -342,7 +346,7 @@ void TerminalPane::paint(){
     for(size_t i=0;i<rects.size();++i){auto rect=rects[i];const auto pane = groupBounds(sessions_[i]->configuration.group);rect.left=std::max(rect.left,pane.left);rect.right=std::min<LONG>(rect.right,tabsRight(sessions_[i]->configuration.group));if(rect.left>=rect.right)continue;
         const bool selected = sessions_[i]->configuration.displayed;
         renderer_.fill(rect,selected?panel:background);if(selected)renderer_.fill({rect.left,header_-2,rect.right,header_},accent);
-        drawAiStatus(renderer_,{rect.left,0,rect.left+unit,header_},sessions_[i]->ai.state,dpi_);
+        drawAiStatus(renderer_,{rect.left,0,rect.left+unit,header_},sessions_[i]->indicator(),dpi_);
         if(sessions_[i]->ai.unread)drawUnreadDot(renderer_,rect.right-unit/2,0,dpi_);
         renderer_.label({rect.left+unit,0,rect.right-unit,header_},sessionName(*sessions_[i]),foreground);
         renderer_.label({rect.right-unit,0,rect.right,header_},L"×",muted,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

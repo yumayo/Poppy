@@ -8,6 +8,7 @@
 #include "resource_copy.h"
 #include "text.h"
 #include "file_tail.h"
+#include "shell_integration.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -100,6 +101,13 @@ int terminal(int argc, char** argv) {
     if (listener.value < 0 || bind(listener.value, reinterpret_cast<const sockaddr*>(&address), length) || listen(listener.value, 1)) throw std::runtime_error("Cannot create terminal lifecycle socket");
     if (prctl(PR_SET_CHILD_SUBREAPER, 1)) throw std::runtime_error("Cannot supervise Linux terminal descendants");
     setenv("TERM", "xterm-256color", 1); setenv("COLORTERM", "truecolor", 1);
+    // A plain terminal runs the user's login shell as `<shell> -l`; AI tools
+    // run through `bash -lic` and report their own state. Only Bash gets the
+    // OSC 133 shell integration (see shell_integration.h).
+    const std::string shellPath = argv[4];
+    if (argc == 6 && std::string(argv[5]) == "-l" && shellPath.substr(shellPath.rfind('/') + 1) == "bash") {
+        setenv("PROMPT_COMMAND", bashPromptBootstrap, 1); setenv("POPPY_SHELL_INTEGRATION", bashShellIntegration, 1);
+    }
     for (int sig : {SIGHUP, SIGTERM, SIGINT}) signal(sig, terminalSignal);
     signal(SIGTTOU, SIG_IGN); signal(SIGPIPE, SIG_IGN);
     const auto parent = getpid(); const auto child = fork(); if (child < 0) throw std::runtime_error("Cannot start Linux shell");

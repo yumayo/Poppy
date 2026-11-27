@@ -142,6 +142,15 @@ void terminalTests() {
     query.feed("\x1bPignored\x1b\\Z"); check(line(query, 1) == "  XZ", "DCS ignored until string terminator");
     query.feed("\x1b[" + std::string(1024, '1') + "mQ"); check(line(query, 1) == "  XZQ", "oversized CSI discarded and parser recovers");
 
+    TerminalModel shell(12, 3);
+    shell.feed("\x1b]133;A\x07$ \x1b]133;D;0\x07"); check(shell.commandState() == poppy::ShellCommandState::None && shell.commandSequence() == 0, "a finish without a started command changed the state");
+    shell.feed("\x1b]133;C\x07"); check(shell.commandState() == poppy::ShellCommandState::Running && shell.commandSequence() == 1, "OSC 133;C starts a command");
+    shell.feed("\x1b]133;D;0\x1b"); shell.feed("\\"); check(shell.commandState() == poppy::ShellCommandState::Succeeded && shell.commandSequence() == 2, "split OSC 133;D;0 succeeds");
+    shell.feed("\x1b]133;D;1\x07"); check(shell.commandState() == poppy::ShellCommandState::Succeeded && shell.commandSequence() == 2, "a prompt redraw replaced the last result");
+    shell.feed("\x1b]133;C;cmdline=x\x07\x1b]133;D;130;aid=1\x07"); check(shell.commandState() == poppy::ShellCommandState::Failed && shell.commandSequence() == 4, "a nonzero status with options fails");
+    shell.feed("\x1b]133;C\x07\x1b]133;D\x07"); check(shell.commandState() == poppy::ShellCommandState::Succeeded, "a finish without a status succeeds");
+    check(line(shell, 0) == "$", "shell integration marks are not printed");
+
     TerminalModel edits(8, 2); edits.feed("abcdef\r\x1b[3G\x1b[2P"); check(line(edits, 0) == "abef", "delete characters shifts row");
     edits.feed("\x1b[2@XY"); check(line(edits, 0) == "abXYef", "insert characters shifts row");
     edits.feed("\x1b" "7\x1b[2;1HZ\x1b" "8"); check(edits.cursorY() == 0 && edits.cursorX() == 4, "save and restore cursor");

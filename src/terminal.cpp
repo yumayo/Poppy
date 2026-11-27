@@ -215,6 +215,8 @@ bool Terminal::receive() {
     }
     condition_.notify_all();
     const auto previousTitle = model_.title();
+    const auto previousCommand = model_.commandSequence();
+    const bool attaching = !restored_;
     if (update.snapshot) {
         try { model_ = TerminalModel::fromSnapshot(update.data); }
         catch (const std::exception& failure) { error_ = wide(failure.what()); stop(); if (launchFailed) launchFailed(error_); return false; }
@@ -226,6 +228,7 @@ bool Terminal::receive() {
     if (hostStatus) hostStatus(update);
     if (!update.diagnostic.empty() && notificationError) notificationError(update.diagnostic);
     if (model_.title() != previousTitle && titleChanged) titleChanged();
+    if (model_.commandSequence() != previousCommand && commandChanged) commandChanged(update.snapshot && attaching);
     display_.changed();
     return true;
 }

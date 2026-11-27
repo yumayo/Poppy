@@ -243,6 +243,18 @@ void TerminalModel::osc() {
         title_ = std::move(title);
         return;
     }
+    // Shell integration marks. A finish without a start is a prompt redraw or
+    // an empty command line and leaves the last result unchanged.
+    if (sequence_ == "133;C" || sequence_.compare(0, 6, "133;C;") == 0) {
+        commandState_ = ShellCommandState::Running; ++commandSequence_;
+        return;
+    }
+    if (sequence_ == "133;D" || sequence_.compare(0, 6, "133;D;") == 0) {
+        if (commandState_ != ShellCommandState::Running) return;
+        const auto code = sequence_.size() > 6 ? sequence_.substr(6, sequence_.find(';', 6) - 6) : std::string{};
+        commandState_ = code.empty() || code == "0" ? ShellCommandState::Succeeded : ShellCommandState::Failed; ++commandSequence_;
+        return;
+    }
     if (!reply) return;
     // Hyperlinks and clipboard commands have no side effects.
     if (sequence_ == "10;?") reply("\x1b]10;rgb:d3d3/dada/e3e3\x1b\\");

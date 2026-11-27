@@ -1,4 +1,5 @@
 #pragma once
+#include "shell_command.h"
 #include "text.h"
 #include <array>
 #include <deque>
@@ -45,6 +46,10 @@ public:
     bool alternate() const { return alternate_; }
     bool synchronizedOutput() const { return synchronizedOutput_; }
     const std::string& title() const { return title_; }
+    ShellCommandState commandState() const { return commandState_; }
+    // Counts every start and finish, so a command that both starts and ends
+    // inside one read is still observed.
+    uint64_t commandSequence() const { return commandSequence_; }
     void endSynchronizedOutput() { synchronizedOutput_ = false; }
     std::function<void(std::string)> reply;
     // Fixed diagnostic codes only; AI status still travels over its socket.
@@ -79,5 +84,7 @@ private:
     Parse parse_ = Parse::Text;
     std::string sequence_, utf8_, title_;
     bool oscOverflow_ = false;
+    ShellCommandState commandState_ = ShellCommandState::None;
+    uint64_t commandSequence_ = 0;
 };
 }

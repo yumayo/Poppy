@@ -21,6 +21,8 @@ std::string TerminalModel::snapshot() const {
     }
     out.number(history_.size());
     for (const auto& line : history_) row(line.cells, line.wrapped);
+    // Appended last: hosts started by an earlier release omit it.
+    out.number(static_cast<unsigned>(commandState_), 1); out.number(commandSequence_, 8);
     return std::move(out.bytes);
 }
 TerminalModel TerminalModel::fromSnapshot(std::string_view bytes) {
@@ -55,6 +57,11 @@ TerminalModel TerminalModel::fromSnapshot(std::string_view bytes) {
         HistoryRow line; row(line.cells, line.wrapped, true); model.historyCells_ += line.cells.size();
         if (model.historyCells_ > historyCellLimit) in.invalid();
         model.history_.push_back(std::move(line));
+    }
+    if (!in.empty()) {
+        model.commandState_ = static_cast<ShellCommandState>(in.number(1));
+        if (model.commandState_ > ShellCommandState::Failed) in.invalid();
+        model.commandSequence_ = in.number(8);
     }
     in.finish(); return model;
 }

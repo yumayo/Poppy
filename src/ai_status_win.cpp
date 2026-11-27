@@ -20,11 +20,15 @@ void drawAiStatus(Renderer& dc, RECT rect, AiState state, UINT dpi) {
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const float rotation = static_cast<float>(elapsed % 1440000) * (360.0f / 1440000.0f);
         dc.icon(Renderer::Icon::Spinner, {x-size/2,y-size/2,x-size/2+size,y-size/2+size}, color, rotation);
-    } else if (state == AiState::Completed) { line(-6,0,-2,4); line(-2,4,6,-5); }
+    } else if (state == AiState::Completed || state == AiState::Failed) {
+        // Success and failure are filled dots, green and red.
+        const int dot = MulDiv(8, dpi, 96);
+        dc.fillRounded({x-dot/2,y-dot/2,x-dot/2+dot,y-dot/2+dot}, state == AiState::Completed ? successColor : failureColor, dot/2.0f);
+    }
     else if (state == AiState::Paused) { line(-3,-6,-3,6); line(3,-6,3,6); }
     else if (state == AiState::Idle) dc.fill({x-1,y-1,x+2,y+2},color);
     else if (state == AiState::Unknown) dc.ellipse({x-size/2,y-size/2,x+size/2,y+size/2},color,unit);
-    else dc.label(rect, state == AiState::Failed ? L"!" : L"?", color, DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    else dc.label(rect, L"?", color, DT_CENTER|DT_VCENTER|DT_SINGLELINE);
 }
 void drawUnreadDot(Renderer& dc, int closeCenter, int top, UINT dpi) {
     const int size = MulDiv(7, dpi, 96), right = closeCenter - MulDiv(6, dpi, 96), y = top + MulDiv(5, dpi, 96);

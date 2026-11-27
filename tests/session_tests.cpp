@@ -242,6 +242,16 @@ int main() {
         check(powershell.front() == L"D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" &&
               powershell.back().find(L"UTF8Encoding") != std::wstring::npos,
               "PowerShell lost the system directory or UTF-8 initialization");
+        check(powershell.back().find(L"]133;C") != std::wstring::npos && powershell.back().find(L"]133;D;") != std::wstring::npos &&
+              powershell.back().find(L'"') == std::wstring::npos, "PowerShell lost its quote-free shell integration");
+        const auto bashEnvironment = poppy::terminalShellEnvironment(poppy::TerminalShell::GitBash);
+        const auto variable = [&](const wchar_t* name) {
+            for (const auto& value : bashEnvironment) if (value.first == name) return value.second;
+            return std::wstring{};
+        };
+        check(variable(L"PROMPT_COMMAND") == L"eval \"$POPPY_SHELL_INTEGRATION\"" && variable(L"POPPY_SHELL_INTEGRATION").find(L"133;C") != std::wstring::npos &&
+              variable(L"MSYSTEM") == L"MINGW64" && poppy::terminalShellEnvironment(poppy::TerminalShell::PowerShell).empty(),
+              "Git Bash lost its environment or shell integration");
         std::cout << "Session and editor tab tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

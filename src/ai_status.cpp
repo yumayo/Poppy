@@ -97,7 +97,7 @@ private:
 bool AiStatus::apply(const AiEvent& event, uint64_t now, bool visible) {
     if (event.onlyIfActive && !active(state)) return false;
     if (!event.state && !active(state)) return false;
-    hookObserved = true; source = AiSource::Hook; confidence = AiConfidence::Confirmed;
+    hookObserved = true; source = AiSource::Hook; confidence = AiConfidence::Confirmed; observedAt = now;
     if (event.state) {
         const auto next = *event.state;
         if (state != next) {
@@ -111,6 +111,10 @@ bool AiStatus::apply(const AiEvent& event, uint64_t now, bool visible) {
     } else if (event.activity) activity = *event.activity;
     if (visible) acknowledge();
     return true;
+}
+AiState terminalIndicator(const AiStatus& ai, const ShellCommandStatus& shell) {
+    if (shell.state == ShellCommandState::None || ((ai.detected || ai.hookObserved) && ai.observedAt >= shell.changedAt)) return ai.state;
+    return shell.state == ShellCommandState::Running ? AiState::Running : shell.state == ShellCommandState::Succeeded ? AiState::Completed : AiState::Failed;
 }
 AiSummary summarizeAi(const std::vector<AiStatus>& terminals) {
     AiSummary result;

@@ -1195,7 +1195,7 @@ void ProjectRuntime::Impl::paint() {
             if (!tabs_[i].terminalId.empty()) {
                 const auto index = terminalIndex(tabs_[i].terminalId);
                 if (index < terminal_.dockCount()) {
-                    drawAiStatus(dc, {rect.left, rect.top, rect.left + scaled(26), rect.bottom}, terminal_.dockStatus(index).state, dpi_);
+                    drawAiStatus(dc, {rect.left, rect.top, rect.left + scaled(26), rect.bottom}, terminal_.dockIndicator(index), dpi_);
                     if (terminal_.dockStatus(index).unread) drawUnreadDot(dc, rect.right - scaled(16), rect.top, dpi_);
                 }
             }

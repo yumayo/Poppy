@@ -20,7 +20,9 @@ struct TerminalSession {
     std::set<std::string> reportedErrors;
     bool hostStatusReceived = false;
     AiStatus ai;
+    ShellCommandStatus command;
     std::wstring wslTool;
+    AiState indicator() const { return terminalIndicator(ai, command); }
 };
 class TerminalPane {
 public:
@@ -52,6 +54,7 @@ public:
     const SavedTerminal& dockConfiguration(size_t index) const { return sessions_[index]->configuration; }
     std::wstring dockTitle(size_t index) const { return sessionName(*sessions_[index]); }
     const AiStatus& dockStatus(size_t index) const { return sessions_[index]->ai; }
+    AiState dockIndicator(size_t index) const { return sessions_[index]->indicator(); }
     HWND dockWindow(size_t index) const { return sessions_[index]->terminal->window(); }
     void dockSelect(size_t index, int group);
     void dockPlace(size_t index, int group, bool displayed, bool pinned) { auto& config = sessions_[index]->configuration; config.group = group; config.displayed = displayed; config.pinned = pinned; }

@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "shell_command.h"
 
 namespace poppy {
 enum class AiState { Idle, Running, Waiting, WaitingForInput, WaitingForApproval, Paused, Completed, Failed, Unknown, Count };
@@ -44,6 +45,8 @@ struct AiStatus {
     bool detected = false, unread = false;
     std::string activity;
     uint64_t changedAt = 0;
+    // Last accepted hook event, including ones that repeat the current state.
+    uint64_t observedAt = 0;
     bool apply(const AiEvent& event, uint64_t now, bool visible);
     void acknowledge() { unread = false; }
     // Seeds the state saved before a restart so the host's replay of the same
@@ -62,6 +65,14 @@ struct AiSummary {
     std::array<size_t, static_cast<size_t>(AiState::Count)> counts{};
 };
 AiSummary summarizeAi(const std::vector<AiStatus>& terminals);
+struct ShellCommandStatus {
+    ShellCommandState state = ShellCommandState::None;
+    // 0 for a state replayed on reattach, so a restored AI state takes precedence.
+    uint64_t changedAt = 0;
+};
+// The tab icon shows whichever was reported last: the AI running inside a
+// shell command, or a shell command that started or finished after it.
+AiState terminalIndicator(const AiStatus& ai, const ShellCommandStatus& shell);
 const char* aiStateName(AiState state);
 bool validNotificationId(std::string_view id);
 // Strict, bounded Poppy status JSON. No inference from activity text or silence.

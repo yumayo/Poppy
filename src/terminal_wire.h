@@ -33,6 +33,7 @@ public:
         const auto size = number(); if (size > limit || size > bytes_.size()) invalid();
         std::string value(bytes_.substr(0, static_cast<size_t>(size))); bytes_.remove_prefix(static_cast<size_t>(size)); return value;
     }
+    bool empty() const { return bytes_.empty(); }
     void finish() const { if (!bytes_.empty()) invalid(); }
     [[noreturn]] static void invalid() { throw std::runtime_error("Invalid terminal protocol data"); }
 private:
