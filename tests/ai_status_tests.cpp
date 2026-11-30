@@ -65,14 +65,6 @@ void indicator(){
     // Both states restored after a restart: prefer the AI's.
     AiStatus restored; restored.restore(AiState::Waiting,false);
     check(terminalIndicator(restored,{ShellCommandState::Running,0})==AiState::Waiting,"A restored command hid the restored AI");
-    // A shell back at its prompt has no AI CLI running, even if the AI's
-    // running state was reported (or replayed after a restart) more recently.
-    AiStatus stale; stale.apply(event(R"({"status":"running"})"),7,true);
-    check(terminalIndicator(stale,{ShellCommandState::Succeeded,0})==AiState::Completed,"A replayed running AI hid the shell prompt");
-    check(terminalIndicator(stale,{ShellCommandState::Failed,5})==AiState::Failed,"A running AI hid the failed command that ended it");
-    check(poppy::staleAi(stale,{ShellCommandState::Succeeded,0}) && !poppy::staleAi(stale,{ShellCommandState::Running,0}) && !poppy::staleAi(stale,{}),"Stale AI detection");
-    AiStatus finished; finished.apply(event(R"({"status":"completed"})"),7,true);
-    check(terminalIndicator(finished,{ShellCommandState::Failed,5})==AiState::Completed && !poppy::staleAi(finished,{ShellCommandState::Failed,5}),"A finished AI turn reported later was hidden");
 }
 void aggregation(){
     AiStatus complete,running,waiting,paused,shell;

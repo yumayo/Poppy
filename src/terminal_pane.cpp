@@ -219,11 +219,7 @@ bool TerminalPane::animateAiStatus(bool present) {
     if (running && present) UpdateWindow(window_);
     return running;
 }
-AiSummary TerminalPane::summary() const {
-    std::vector<AiStatus> states;
-    for(const auto& s:sessions_) { states.push_back(s->ai); if (staleAi(s->ai, s->command)) states.back().detected = false; }
-    return summarizeAi(states);
-}
+AiSummary TerminalPane::summary() const { std::vector<AiStatus> states; for(const auto& s:sessions_)states.push_back(s->ai);return summarizeAi(states); }
 std::wstring TerminalPane::description() const {
     std::wstring text;
     const auto aggregate = summary();

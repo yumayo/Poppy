@@ -112,11 +112,7 @@ bool AiStatus::apply(const AiEvent& event, uint64_t now, bool visible) {
     if (visible) acknowledge();
     return true;
 }
-bool staleAi(const AiStatus& ai, const ShellCommandStatus& shell) {
-    return (shell.state == ShellCommandState::Succeeded || shell.state == ShellCommandState::Failed) && active(ai.state);
-}
 AiState terminalIndicator(const AiStatus& ai, const ShellCommandStatus& shell) {
-    if (staleAi(ai, shell)) return shell.state == ShellCommandState::Succeeded ? AiState::Completed : AiState::Failed;
     if (shell.state == ShellCommandState::None || ((ai.detected || ai.hookObserved) && ai.observedAt >= shell.changedAt)) return ai.state;
     return shell.state == ShellCommandState::Running ? AiState::Running : shell.state == ShellCommandState::Succeeded ? AiState::Completed : AiState::Failed;
 }
