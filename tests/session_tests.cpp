@@ -250,7 +250,8 @@ int main() {
             return std::wstring{};
         };
         check(variable(L"PROMPT_COMMAND") == L"eval \"$POPPY_SHELL_INTEGRATION\"" && variable(L"POPPY_SHELL_INTEGRATION").find(L"133;C") != std::wstring::npos &&
-              variable(L"MSYSTEM") == L"MINGW64" && poppy::terminalShellEnvironment(poppy::TerminalShell::PowerShell).empty(),
+              variable(L"MSYSTEM") == L"MINGW64" && poppy::terminalShellEnvironment(poppy::TerminalShell::PowerShell).size() == 2 &&
+              poppy::terminalShellEnvironment(poppy::TerminalShell::PowerShell).front().first == L"PROMPT_COMMAND",
               "Git Bash lost its environment or shell integration");
         std::cout << "Session and editor tab tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

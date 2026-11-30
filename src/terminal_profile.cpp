@@ -25,8 +25,11 @@ std::vector<std::wstring> terminalShellCommand(TerminalShell shell, const std::w
             L"if ($global:__poppyHistory) { $global:__poppyHistory.Invoke($line) } else { $true } } } catch { }"};
 }
 std::vector<std::pair<std::wstring, std::wstring>> terminalShellEnvironment(TerminalShell shell) {
-    if (shell != TerminalShell::GitBash) return {};
-    return {{L"CHERE_INVOKING", L"1"}, {L"MSYSTEM", L"MINGW64"},
-            {L"PROMPT_COMMAND", ascii(bashPromptBootstrap)}, {L"POPPY_SHELL_INTEGRATION", ascii(bashShellIntegration)}};
+    // PowerShell carries the Bash integration too, for a Bash or WSL login
+    // shell started inside it (`bash`, `wsl`); the host forwards it to WSL.
+    std::vector<std::pair<std::wstring, std::wstring>> result{
+        {L"PROMPT_COMMAND", ascii(bashPromptBootstrap)}, {L"POPPY_SHELL_INTEGRATION", ascii(bashShellIntegration)}};
+    if (shell == TerminalShell::GitBash) { result.emplace_back(L"CHERE_INVOKING", L"1"); result.emplace_back(L"MSYSTEM", L"MINGW64"); }
+    return result;
 }
 }

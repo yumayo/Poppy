@@ -9,6 +9,7 @@ namespace poppy {
 // PROMPT_COMMAND entry that reports the exit status as OSC 133;D, then
 // removes both variables from the environment of later commands.
 // A profile that replaces PROMPT_COMMAND only disables the indicator.
+// At the first prompt the shell also reports D;0, see the end of the script.
 inline constexpr char bashPromptBootstrap[] = "eval \"$POPPY_SHELL_INTEGRATION\"";
 inline constexpr char bashShellIntegration[] = R"poppy(
 __poppy_bootstrap='eval "$POPPY_SHELL_INTEGRATION"'
@@ -24,5 +25,9 @@ else
 fi
 unset __poppy_bootstrap __poppy_commands __poppy_command
 PS0=$'\033]133;C\007'${PS0-}
+# Ready for input. A top-level shell has no command yet and this is ignored;
+# a shell started by a command of an outer shell (`wsl` in PowerShell) ends
+# that command's spinner at its first prompt.
+builtin printf '\033]133;D;0\007'
 )poppy";
 }

@@ -138,6 +138,18 @@ private:
             auto& excluded = inherited[L"MSYS2_ENV_CONV_EXCL"];
             if (excluded != L"*") { if (!excluded.empty() && excluded.back() != L';') excluded += L';'; excluded += L"AICONTAINER_EVENT_SOCKET"; }
         }
+        // A WSL login shell started from a Windows shell (`wsl`) receives the
+        // Bash shell integration the Windows shell carries.
+        if (const auto integration = inherited.find(L"POPPY_SHELL_INTEGRATION"); integration != inherited.end() && !integration->second.empty()) for (const auto name : {L"PROMPT_COMMAND", L"POPPY_SHELL_INTEGRATION"}) {
+            bool listed = false;
+            for (size_t p = 0; p <= wslenv.size();) {
+                const auto end = wslenv.find(L':', p); const auto token = wslenv.substr(p, end == wslenv.npos ? end : end - p);
+                listed |= token.substr(0, token.find(L'/')) == name;
+                if (end == wslenv.npos) break;
+                p = end + 1;
+            }
+            if (!listed) { if (!wslenv.empty()) wslenv += L':'; wslenv += name; }
+        }
         inherited[L"WSLENV"] = std::move(wslenv);
         std::vector<wchar_t> environment;
         for (const auto& value : inherited) { const auto entry = value.first + L"=" + value.second; environment.insert(environment.end(), entry.begin(), entry.end()); environment.push_back(0); }
