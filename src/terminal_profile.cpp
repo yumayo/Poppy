@@ -11,18 +11,21 @@ const wchar_t* terminalShellName(TerminalShell shell) {
 }
 std::vector<std::wstring> terminalShellCommand(TerminalShell shell, const std::wstring& systemDirectory) {
     if (shell == TerminalShell::GitBash) return {L"C:\\Program Files\\Git\\bin\\bash.exe", L"--login", L"-i"};
-    // OSC 133 shell integration: PSReadLine's history handler runs once an
-    // accepted command line is about to execute (C), and the prompt reports
-    // whether it succeeded (D). Prompt redraws and empty lines send only D,
-    // which the terminal ignores. The script avoids double quotes so the
-    // command line needs no escaping.
+    // OSC 133 shell integration: PSConsoleHostReadLine (PSReadLine's entry
+    // point, which the host calls for each command line) reports a non-empty
+    // accepted line as a starting command (C), and the prompt reports whether
+    // it succeeded (D). Prompt redraws and empty lines send only D, which the
+    // terminal ignores. PSReadLine's history handler is not used: it also runs
+    // for lines read from the history file, which marked a fresh shell as
+    // running. The script avoids double quotes so the command line needs no
+    // escaping.
     return {systemDirectory + L"\\WindowsPowerShell\\v1.0\\powershell.exe", L"-NoLogo", L"-NoProfile", L"-NoExit", L"-Command",
             L"[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); "
             L"$global:__poppyEscape = [string][char]27; $global:__poppyBell = [string][char]7; $global:__poppyPrompt = $function:prompt; "
             L"function global:prompt { $poppySucceeded = $?; $global:__poppyEscape + ']133;D;' + [int](-not $poppySucceeded) + $global:__poppyBell + (& $global:__poppyPrompt) }; "
-            L"try { $global:__poppyHistory = (Get-PSReadLineOption).AddToHistoryHandler; "
-            L"Set-PSReadLineOption -AddToHistoryHandler { param([string]$line) [Console]::Write($global:__poppyEscape + ']133;C' + $global:__poppyBell); "
-            L"if ($global:__poppyHistory) { $global:__poppyHistory.Invoke($line) } else { $true } } } catch { }"};
+            L"try { Import-Module PSReadLine -ErrorAction Stop; $global:__poppyReadLine = $function:PSConsoleHostReadLine } catch { }; "
+            L"if ($global:__poppyReadLine) { function global:PSConsoleHostReadLine { $poppyLine = & $global:__poppyReadLine; "
+            L"if (-not [string]::IsNullOrWhiteSpace($poppyLine)) { [Console]::Write($global:__poppyEscape + ']133;C' + $global:__poppyBell) }; $poppyLine } }"};
 }
 std::vector<std::pair<std::wstring, std::wstring>> terminalShellEnvironment(TerminalShell shell) {
     // PowerShell carries the Bash integration too, for a Bash or WSL login
