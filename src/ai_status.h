@@ -73,6 +73,10 @@ struct ShellCommandStatus {
 // The tab icon shows whichever was reported last: the AI running inside a
 // shell command, or a shell command that started or finished after it.
 AiState terminalIndicator(const AiStatus& ai, const ShellCommandStatus& shell);
+// An AI CLI runs as a shell command, so once the shell is back at a prompt a
+// running or waiting AI state is left over from a CLI that exited without its
+// final hook (an interrupt, or a host replaying it after a restart).
+bool staleAi(const AiStatus& ai, const ShellCommandStatus& shell);
 const char* aiStateName(AiState state);
 bool validNotificationId(std::string_view id);
 // Strict, bounded Poppy status JSON. No inference from activity text or silence.
