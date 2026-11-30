@@ -911,7 +911,7 @@ void bashShellIntegration(const std::string& executable) {
         dup2(tty,0); dup2(tty,1); dup2(tty,2); close(tty); close(master); setenv("HOME", fixture.root.c_str(), 1); unsetenv("PROMPT_COMMAND");
         execl(executable.c_str(),executable.c_str(),"--terminal",fixture.root.c_str(),"cccccccc","/bin/bash","-l",nullptr); _exit(127);
     }
-    const std::string input = "true\nfalse\n\necho variables:$(env | grep -c -e POPPY_SHELL -e PROMPT_COMMAND=)\nexit\n";
+    const std::string input = "true\nfalse\n\necho variables:$(env | grep -c -e POPPY_SHELL -e PROMPT_COMMAND=)\nbash\necho nested:$(type -t __poppy_command_finished)\nexit\nexit\n";
     check(::write(master, input.data(), input.size()) == static_cast<ssize_t>(input.size()), "Cannot type into the shell integration fixture");
     std::string output; char buffer[4096];
     const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(10);
@@ -928,8 +928,10 @@ void bashShellIntegration(const std::string& executable) {
         succeeded |= model.commandState() == poppy::ShellCommandState::Succeeded; failed |= model.commandState() == poppy::ShellCommandState::Failed;
     }
     const auto count = [&](std::string_view text) { size_t n = 0; for (auto p = output.find(text); p != output.npos; p = output.find(text, p + 1)) ++n; return n; };
-    // true, false, echo and exit run; the empty line only redraws the prompt.
-    check(count("\x1b]133;C\x07") == 4, "Bash did not mark each executed command line");
+    // true, false, echo, bash, the nested echo and exit, and exit run; the
+    // empty line only redraws the prompt.
+    check(count("\x1b]133;C\x07") == 7, "Bash did not mark each executed command line");
+    check(output.find("nested:function") != output.npos, "A Bash started from the integrated shell was not integrated");
     check(output.find("\x1b]133;D;0\x07") != output.npos && output.find("\x1b]133;D;1\x07") != output.npos, "Bash did not report exit statuses");
     check(succeeded && failed, "The terminal model did not follow the Bash command marks");
     check(output.find("variables:0") != output.npos, "Shell integration variables leaked into commands");

@@ -149,6 +149,9 @@ private:
                 p = end + 1;
             }
             if (!listed) { if (!wslenv.empty()) wslenv += L':'; wslenv += name; }
+            // Git Bash passes them to wsl.exe unchanged, not as converted paths.
+            auto& excluded = inherited[L"MSYS2_ENV_CONV_EXCL"];
+            if (excluded != L"*") { if (!excluded.empty() && excluded.back() != L';') excluded += L';'; excluded += name; }
         }
         inherited[L"WSLENV"] = std::move(wslenv);
         std::vector<wchar_t> environment;
