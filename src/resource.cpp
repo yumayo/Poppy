@@ -6,6 +6,29 @@
 
 namespace poppy {
 namespace {
+// MinGW's std::filesystem parses "\\host\share" as a root directory and a
+// name: the UNC path counts as relative, and normalizing drops its leading
+// separator. Returns the length of the "\\host" prefix of a UNC path, or 0.
+size_t uncHostLength(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto& text = path.native();
+    const auto separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    if (text.size() < 5 || !separator(text[0]) || !separator(text[1]) || separator(text[2])) return 0;
+    // Device paths (\\?\, \\.\) are not UNC shares.
+    if ((text[2] == L'?' || text[2] == L'.') && separator(text[3])) return 0;
+    const auto host = std::find_if(text.begin() + 2, text.end(), separator);
+    if (host == text.end() || host + 1 == text.end() || separator(host[1])) return 0;
+    return static_cast<size_t>(host - text.begin());
+#else
+    (void)path; return 0;
+#endif
+}
+std::filesystem::path normalLocal(const std::filesystem::path& path) {
+    const auto host = uncHostLength(path);
+    if (!host) return path.lexically_normal();
+    // ".." cannot climb above the share's root directory.
+    return std::filesystem::path(path.native().substr(0, host) + std::filesystem::path(path.native().substr(host)).lexically_normal().native());
+}
 std::string tuple(std::string_view value) { return std::to_string(value.size()) + ':' + std::string(value); }
 std::string hex(std::string_view value) {
     std::string out;
@@ -74,7 +97,7 @@ std::string ResourceId::u8string() const { return wsl() ? posix_ : local_.u8stri
 std::string ResourceId::serialized() const { return wsl() ? "poppy-wsl:" + hex(location().distro) + ':' + hex(location().user) + ':' + hex(posix_) : u8string(); }
 std::string ResourceId::key() const {
     if (wsl()) return "wsl:" + tuple(location().distro) + tuple(location().user) + tuple(posix_);
-    auto text = resourceWide(local_.lexically_normal().make_preferred().u8string());
+    auto text = resourceWide(normalLocal(local_).make_preferred().u8string());
     std::transform(text.begin(), text.end(), text.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
     while (text.size() > 3 && (text.back() == L'\\' || text.back() == L'/')) text.pop_back();
     return resourceUtf8(text);
@@ -83,7 +106,7 @@ std::wstring ResourceId::native() const { return resourceWide(u8string()); }
 std::wstring ResourceId::generic_wstring() const { return resourceWide(generic_u8string()); }
 std::string ResourceId::generic_u8string() const { return wsl() ? posix_ : local_.generic_u8string(); }
 bool ResourceId::empty() const { return wsl() ? posix_.empty() : local_.empty(); }
-bool ResourceId::is_absolute() const { return wsl() ? !posix_.empty() && posix_[0] == '/' : local_.is_absolute(); }
+bool ResourceId::is_absolute() const { return wsl() ? !posix_.empty() && posix_[0] == '/' : local_.is_absolute() || uncHostLength(local_) != 0; }
 ResourceId ResourceId::filename() const { return wsl() ? at(posix_.substr(posix_.find_last_of('/') == posix_.npos ? 0 : posix_.find_last_of('/') + 1)) : ResourceId(local_.filename()); }
 ResourceId ResourceId::parent_path() const {
     if (!wsl()) return local_.parent_path();
@@ -106,7 +129,7 @@ ResourceId ResourceId::lexically_relative(const ResourceId& base) const {
     if (out.size() > 1 && out.back() == '/') out.pop_back();
     return at(out.empty() ? "." : out);
 }
-ResourceId ResourceId::lexically_normal() const { return wsl() ? *this : ResourceId(local_.lexically_normal()); }
+ResourceId ResourceId::lexically_normal() const { return wsl() ? *this : ResourceId(normalLocal(local_)); }
 ResourceId& ResourceId::make_preferred() { if (!wsl()) local_.make_preferred(); return *this; }
 ResourceId ResourceId::operator/(std::string_view name) const { if (!wsl()) return local_ / std::filesystem::u8path(name); if (!name.empty() && name[0] == '/') return at(std::string(name)); return at(posix_ + (posix_.empty() || posix_.back() == '/' ? "" : "/") + std::string(name)); }
 ResourceId ResourceId::operator/(const std::wstring& name) const { return *this / std::string_view(resourceUtf8(name)); }

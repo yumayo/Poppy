@@ -3342,9 +3342,11 @@ void ProjectRuntime::Impl::dropFiles(const std::vector<std::wstring>& files) {
             const int destination = dock_.pane(group) ? group : dock_.topGroup();
             std::set<int> changed;
             for (auto path : paths) {
-                // Reuse project tabs when File Explorer supplies a WSL UNC alias.
+                // Open File Explorer's WSL UNC alias through the project's own
+                // connection: it reuses project tabs, and files outside the
+                // project folder in the same distribution save through WSL too.
                 const auto projectPath = explorerClipboardPath(path.native(), root_);
-                if (root_.contains(projectPath)) path = projectPath;
+                if (projectPath.wsl() && projectPath.sameAuthority(root_)) path = projectPath;
                 const auto index = openEditorDroppedFile(tabs_, path, destination);
                 focusedGroup_ = tabs_[index].group;
                 for (auto& tab : tabs_) if (tab.group == focusedGroup_) tab.displayed = false;

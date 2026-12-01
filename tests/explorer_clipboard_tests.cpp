@@ -41,6 +41,13 @@ void paths() {
     const ResourceId windows = std::filesystem::path(L"C:\\work 日本語\\file.txt");
     check(explorerShellPath(windows) == windows.native() && explorerClipboardPath(windows.native(), target) == windows,
         "A Windows file was changed by the file clipboard conversion");
+    // MinGW parses a UNC host as a root directory; Poppy still treats it as absolute.
+    const ResourceId unc = std::filesystem::path(L"\\\\wsl.localhost\\Ubuntu\\home\\alice\\..\\alice\\file.txt");
+    check(unc.is_absolute() && unc.lexically_normal().native() == L"\\\\wsl.localhost\\Ubuntu\\home\\alice\\file.txt" &&
+        unc.key() == ResourceId(std::filesystem::path(L"//WSL.localhost/ubuntu/home/alice/file.txt")).key(),
+        "A UNC file path was treated as relative or lost its host while normalizing");
+    check(!ResourceId(std::filesystem::path(L"\\\\host")).is_absolute() && !ResourceId(std::filesystem::path(L"\\\\host\\")).is_absolute() &&
+        !ResourceId(std::filesystem::path(L"\\wsl.localhost\\Ubuntu\\file.txt")).is_absolute(), "An incomplete UNC path was treated as absolute");
 #endif
 }
 void pasteConnections() {
@@ -141,6 +148,12 @@ void fileDrops() {
     data.paths = {L"C:\\source\\file.txt", L"relative.txt"}; effect = DROPEFFECT_COPY;
     target->Drop(&data, 0, {100, 200}, &effect);
     check(effect == DROPEFFECT_NONE && copied.empty(), "A malformed file list was partially copied");
+    data.paths = {L"\\\\wsl.localhost\\Ubuntu\\home\\alice\\file 日本語.txt"}; effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    target->Drop(&data, 0, {100, 200}, &effect);
+    check(effect == DROPEFFECT_COPY && copied == data.paths, "A WSL file from File Explorer was rejected");
+    copied.clear(); effect = DROPEFFECT_LINK;
+    target->Drop(&data, 0, {100, 200}, &effect);
+    check(effect == DROPEFFECT_LINK && copied == data.paths, "A link-only Shell source was rejected");
     check(sequence == GetClipboardSequenceNumber(), "Drag and drop changed the file clipboard");
     const auto memory = shellFiles({L"C:\\source\\file.txt"});
     const auto header = static_cast<DROPFILES*>(GlobalLock(memory)); header->pFiles = 0xffffffff; GlobalUnlock(memory);

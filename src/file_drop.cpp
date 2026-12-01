@@ -1,9 +1,40 @@
 #include "file_drop.h"
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <cstring>
 
 namespace poppy {
+namespace {
+// File Explorer supplies WSL files as \\wsl.localhost\… UNC paths, which
+// MinGW's std::filesystem alone reports as relative.
+bool absoluteShellPath(const std::wstring& path) { return ResourceId(std::filesystem::path(path)).is_absolute(); }
+// Some Shell sources offer only item IDs; resolve them to file paths.
+std::vector<std::wstring> shellItemPaths(IDataObject* data) {
+    IShellItemArray* items = nullptr;
+    if (FAILED(SHCreateShellItemArrayFromDataObject(data, IID_PPV_ARGS(&items))) || !items) return {};
+    struct ReleaseItems { IShellItemArray* items; ~ReleaseItems() { items->Release(); } } releaseItems{items};
+    DWORD count = 0;
+    if (FAILED(items->GetCount(&count)) || count > 50000) return {};
+    std::vector<std::wstring> paths;
+    for (DWORD i = 0; i < count; ++i) {
+        IShellItem* item = nullptr;
+        if (FAILED(items->GetItemAt(i, &item)) || !item) return {};
+        struct ReleaseItem { IShellItem* item; ~ReleaseItem() { item->Release(); } } releaseItem{item};
+        std::wstring path;
+        for (const auto kind : {SIGDN_FILESYSPATH, SIGDN_DESKTOPABSOLUTEPARSING}) {
+            PWSTR name = nullptr;
+            if (FAILED(item->GetDisplayName(kind, &name)) || !name) continue;
+            path = name; CoTaskMemFree(name);
+            if (!path.empty() && path.size() <= 32767 && absoluteShellPath(path)) break;
+            path.clear();
+        }
+        if (path.empty()) return {};
+        paths.push_back(std::move(path));
+    }
+    return paths;
+}
+}
 std::vector<std::wstring> shellFilePaths(HGLOBAL memory) {
     std::vector<std::wstring> paths;
     const auto size = GlobalSize(memory);
@@ -32,7 +63,7 @@ std::vector<std::wstring> shellFilePaths(HGLOBAL memory) {
         std::wstring path(length + 1, 0);
         if (DragQueryFileW(drop, i, path.data(), length + 1) != length) return {};
         path.resize(length);
-        if (!std::filesystem::path(path).is_absolute()) return {};
+        if (!absoluteShellPath(path)) return {};
         paths.push_back(std::move(path));
     }
     return paths;
@@ -48,9 +79,12 @@ void FileDropTarget::read(IDataObject* data) {
     files_.clear();
     FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM medium{};
-    if (!data || FAILED(data->GetData(&format, &medium))) return;
-    struct Release { STGMEDIUM& medium; ~Release() { ReleaseStgMedium(&medium); } } release{medium};
-    if (medium.tymed == TYMED_HGLOBAL) files_ = shellFilePaths(medium.hGlobal);
+    if (!data) return;
+    if (SUCCEEDED(data->GetData(&format, &medium))) {
+        struct Release { STGMEDIUM& medium; ~Release() { ReleaseStgMedium(&medium); } } release{medium};
+        if (medium.tymed == TYMED_HGLOBAL) files_ = shellFilePaths(medium.hGlobal);
+    }
+    if (files_.empty()) files_ = shellItemPaths(data);
 }
 HRESULT FileDropTarget::DragEnter(IDataObject* data, DWORD keys, POINTL point, DWORD* effect) {
     try { read(data); }
@@ -60,8 +94,12 @@ HRESULT FileDropTarget::DragEnter(IDataObject* data, DWORD keys, POINTL point, D
 HRESULT FileDropTarget::DragOver(DWORD, POINTL point, DWORD* effect) {
     if (!effect) return E_POINTER;
     try {
-        const bool accepted = (*effect & DROPEFFECT_COPY) && !files_.empty() && hover_ && hover_({point.x, point.y}, files_);
-        *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        // Opening or copying never changes the source. A source that offers
+        // only a link (as some Shell locations do) is accepted as a link;
+        // a move is never reported, so the source never deletes its files.
+        const DWORD allowed = (*effect & DROPEFFECT_COPY) ? DROPEFFECT_COPY : (*effect & DROPEFFECT_LINK) ? DROPEFFECT_LINK : DROPEFFECT_NONE;
+        const bool accepted = allowed != DROPEFFECT_NONE && !files_.empty() && hover_ && hover_({point.x, point.y}, files_);
+        *effect = accepted ? allowed : DROPEFFECT_NONE;
         if (!accepted && leave_) leave_();
         return S_OK;
     } catch (...) { *effect = DROPEFFECT_NONE; DragLeave(); return E_UNEXPECTED; }
@@ -73,7 +111,7 @@ HRESULT FileDropTarget::Drop(IDataObject* data, DWORD keys, POINTL point, DWORD*
         // Read again: a source can render its file list only when dropped.
         read(data);
         const auto result = DragOver(keys, point, effect);
-        if (SUCCEEDED(result) && *effect == DROPEFFECT_COPY && drop_) drop_(files_);
+        if (SUCCEEDED(result) && *effect != DROPEFFECT_NONE && drop_) drop_(files_);
         DragLeave(); return result;
     } catch (...) { *effect = DROPEFFECT_NONE; DragLeave(); return E_UNEXPECTED; }
 }
