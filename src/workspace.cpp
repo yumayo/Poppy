@@ -38,6 +38,8 @@ constexpr int projectHeadingHeight = 40;
 constexpr int projectMessageLineHeight = 18;
 constexpr int projectMessageLines = 3;
 constexpr int projectCardMargin = 8;
+// The status bar's warning color marks a project whose folder was deleted.
+constexpr COLORREF missingColor = RGB(224, 192, 128);
 constexpr int projectCardGap = 8;
 constexpr int projectBorderWidth = 5;
 constexpr int projectCardBorderWidth = 2;
@@ -77,6 +79,8 @@ struct OpenProject {
     bool missing = false, storageAvailable = true, dirty = false;
     ULONGLONG used = 0, changedAt = 0;
     uint64_t statRequest = 0;
+    // A folder check is queued, so the periodic check does not queue another.
+    bool statPending = false;
     // Whether the card was last drawn with the unread dot.
     bool paintedUnread = false;
 };
@@ -190,6 +194,7 @@ private:
     bool initialShowPending_ = true;
     bool dragging_ = false, restoring_ = true, appDirty_ = false, closing_ = false;
     bool updateCheckPending_ = false, restartRequested_ = false;
+    ULONGLONG folderChecked_ = 0;
     ULONGLONG updateCheckedAt_ = 0;
     ULONGLONG appChanged_ = 0;
     std::wstring tipText_, storageError_;
@@ -578,10 +583,13 @@ bool Workspace::stopping(HWND window) const{
 void Workspace::checkFolder(OpenProject& project) {
     if (!project.runtime->ready() || project.path.wsl()) return;
     const auto path = project.path; const auto id = project.id; const auto request = ++project.statRequest;
+    project.statPending = true;
     storageWorker_->submit(L"stat:" + std::to_wstring(id), [this, path, id, request] {
         std::error_code error; const bool missing = !fs::is_directory(path.local(), error);
         storageWorker_->complete([this, id, request, missing] {
             const auto project = find(id); if (closing_ || !project || project->statRequest != request) return;
+            project->statPending = false;
+            if (project->missing != missing) updateTools();
             const bool restored = project->missing && !missing; project->missing = missing;
             if (restored) project->runtime->revalidate();
             InvalidateRect(window_, nullptr, FALSE);
@@ -595,6 +603,8 @@ void Workspace::tick(){
     const auto now=GetTickCount64();
     for(size_t i=0;i<projects_.size();++i){auto& project=projects_[i];project.runtime->poll();if(project.dirty&&now-project.changedAt>=650)save(project);
     }
+    // Notice a deleted or restored project folder without waiting for a selection or F5.
+    if(now-folderChecked_>=3000){folderChecked_=now;for(auto& project:projects_)if(!project.statPending)checkFolder(project);}
     trimDocuments();
     if(appDirty_&&now-appChanged_>=650)saveApp();
     animateAiStatus();
@@ -756,9 +766,10 @@ std::wstring Workspace::subtitle(size_t index) const {
     if (path.wsl()) { const auto state = projects_[index].runtime->connectionDescription(); return L"WSL · " + wide(path.location().distro) + (state.empty() || state == L"Connected" ? L"" : L" · " + state); }
     const auto name=path.filename().native();bool duplicate=false;
     for(size_t i=0;i<projects_.size();++i)if(i!=index&&CompareStringOrdinal(name.c_str(),-1,projects_[i].path.filename().native().c_str(),-1,TRUE)==CSTR_EQUAL)duplicate=true;
-    if(!duplicate)return projects_[index].missing?L"Folder not found":L"";
+    const auto missing=projects_[index].missing?std::wstring{L"Folder not found"}:std::wstring{};
+    if(!duplicate)return missing;
     size_t depth=1;auto suffix=[](fs::path parent,size_t count){fs::path result;while(count--&&!parent.empty()){result=parent.filename()/result;const auto next=parent.parent_path();if(next==parent){result=parent.root_path()/result;break;}parent=next;}return result.native();};
-    for(;;++depth){auto text=suffix(path.local().parent_path(),depth);bool unique=true;for(size_t i=0;i<projects_.size();++i)if(i!=index&&path.filename()==projects_[i].path.filename()&&text==suffix(projects_[i].path.wsl() ? fs::path{} : projects_[i].path.local().parent_path(),depth))unique=false;if(unique||depth>32)return text;}
+    for(;;++depth){auto text=suffix(path.local().parent_path(),depth);bool unique=true;for(size_t i=0;i<projects_.size();++i)if(i!=index&&path.filename()==projects_[i].path.filename()&&text==suffix(projects_[i].path.wsl() ? fs::path{} : projects_[i].path.local().parent_path(),depth))unique=false;if(unique||depth>32)return missing.empty()?text:missing+L" · "+text;}
 }
 void Workspace::layout(){
     if(!window_)return;
@@ -807,7 +818,7 @@ void Workspace::paint(){
     renderer_.label(addButton,L"+",accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     for(size_t i=0;i<projects_.size();++i){auto rect=row(i);if(rect.bottom<=px(44)||rect.top>=client.bottom)continue;
         const auto& project=projects_[i];const auto summary=project.runtime->summary();
-        renderer_.fillRounded(rect,i==active_?accent:border,cardRadius);
+        renderer_.fillRounded(rect,i==active_?accent:project.missing?missingColor:border,cardRadius);
         auto inside=rect;InflateRect(&inside,-cardBorderWidth,-cardBorderWidth);renderer_.fillRounded(inside,panel,cardRadius-cardBorderWidth);
         const int headingBottom=rect.top+px(projectHeadingHeight);
         drawAiStatus(renderer_,aiStatusBounds(rect),summary.state,dpi_);
@@ -820,7 +831,7 @@ void Workspace::paint(){
         if(session_.projectListCollapsed){
             // Retain both UTF-16 units for an initial outside the BMP.
             const size_t length=title.size()>1&&title[0]>=0xd800&&title[0]<=0xdbff&&title[1]>=0xdc00&&title[1]<=0xdfff?2:1;
-            renderer_.label({rect.left+px(2),rect.top+px(4),rect.right-px(2),rect.top+px(28)},title.substr(0,length),project.missing?muted:foreground,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            renderer_.label({rect.left+px(2),rect.top+px(4),rect.right-px(2),rect.top+px(28)},title.substr(0,length),project.missing?missingColor:foreground,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             continue;
         }
         const auto secondary=subtitle(i);
@@ -844,7 +855,7 @@ void Workspace::paint(){
         }else{
             titleRight=textLeft+std::min(renderer_.textWidth(title),std::max(0,textRight-textLeft-changesSpace));
             renderer_.label({textLeft,rect.top,titleRight,titleBottom},title,project.missing?muted:foreground);
-            if(twoLines)renderer_.label({textLeft,rect.top+px(20),textRight,headingBottom},secondary,muted);
+            if(twoLines)renderer_.label({textLeft,rect.top+px(20),textRight,headingBottom},secondary,project.missing?missingColor:muted);
         }
         // Narrow cards leave out the badge rather than cover the unread count.
         if(changes&&titleRight+changesSpace<=textRight){const int top=(rect.top+titleBottom-changesHeight)/2;
@@ -944,7 +955,7 @@ case WM_SETCURSOR:{
     if(PtInRect(&collapseButton,point)||PtInRect(&addButton,point)){SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;}
     break;
 }
-case WM_NOTIFY:{const auto header=reinterpret_cast<NMHDR*>(b);if(header->hwndFrom==tooltips_&&header->code==TTN_GETDISPINFOW&&header->idFrom>0&&header->idFrom<=projects_.size()){const auto& project=projects_[header->idFrom-1];tipText_=project.path.native()+(project.path.wsl() ? L"\nWSL · "+wide(project.path.location().distro)+L" · "+project.runtime->connectionDescription() : L"")+project.runtime->description();reinterpret_cast<NMTTDISPINFOW*>(b)->lpszText=tipText_.data();}return 0;}
+case WM_NOTIFY:{const auto header=reinterpret_cast<NMHDR*>(b);if(header->hwndFrom==tooltips_&&header->code==TTN_GETDISPINFOW&&header->idFrom>0&&header->idFrom<=projects_.size()){const auto& project=projects_[header->idFrom-1];tipText_=project.path.native()+(project.missing?L"\nFolder not found":L"")+(project.path.wsl() ? L"\nWSL · "+wide(project.path.location().distro)+L" · "+project.runtime->connectionDescription() : L"")+project.runtime->description();reinterpret_cast<NMTTDISPINFOW*>(b)->lpszText=tipText_.data();}return 0;}
 case WM_COPYDATA:{
     const auto data=reinterpret_cast<COPYDATASTRUCT*>(b);
     if(closing_||!data||(data->dwData!=0x50505901&&data->dwData!=startupCopyData)||data->cbData<sizeof(wchar_t)||data->cbData>65536||data->cbData%sizeof(wchar_t)||!data->lpData)return FALSE;
