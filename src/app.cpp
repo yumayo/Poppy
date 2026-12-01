@@ -2197,7 +2197,7 @@ void ProjectRuntime::Impl::revealInFileExplorer(ResourceId resource) {
     } else {
         // Tab paths can mix separators (for example "D:\\repo/src/file"), and
         // SHParseDisplayName rejects forward slashes with E_INVALIDARG.
-        path = resource.local().lexically_normal().make_preferred().native();
+        path = resource.lexically_normal().make_preferred().native();
     }
     PIDLIST_ABSOLUTE item = nullptr;
     auto result = SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr);
@@ -3334,7 +3334,9 @@ void ProjectRuntime::Impl::dropFiles(const std::vector<std::wstring>& files) {
         for (const auto& file : files) {
             const auto attributes = GetFileAttributesW(file.c_str());
             if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-            paths.emplace_back(fs::path(file).lexically_normal());
+            // ResourceId keeps the \\host of a UNC path (\\wsl.localhost\…), which
+            // std::filesystem normalization drops under MinGW.
+            paths.push_back(ResourceId(fs::path(file)).lexically_normal());
         }
         worker_->complete([this, paths = std::move(paths), group] {
             if (paths.empty()) { status(L"Drop files onto the editor to open them. Folders cannot be opened as tabs."); return; }
