@@ -380,6 +380,12 @@ void files(const std::string& executable) {
     auto info = helper.call("stat",a); helper.call("renameResource",a,{{"name","a.cpp"},{"version",version(info)}},nullptr,false); check(fs::exists(a) && fs::exists(b),"Rename overwrote another file");
     helper.call("renameResource",a,{{"name","CON"},{"version",version(info)}}); check(fs::exists(fixture.root/"CON"),"Linux reserved-name rename failed");
     info = helper.call("stat",b); helper.call("renameResource",b,{{"name","../escape"},{"version",version(info)}},nullptr,false);
+    // The project folder check reports a deleted folder as missing instead of failing.
+    check(field(helper.call("stat",fixture.root,{{"followLinks","1"},{"allowMissing","1"}}).metadata,"directory") == "1","An existing folder was not reported");
+    const auto deleted = helper.call("stat",fixture.root/"deleted-project",{{"followLinks","1"},{"allowMissing","1"}});
+    check(field(deleted.metadata,"missing") == "1" && field(deleted.metadata,"error").empty(),"A deleted folder was not reported as missing");
+    check(field(helper.call("stat",b/"child",{{"followLinks","1"},{"allowMissing","1"}}).metadata,"missing") == "1","A path below a file was not reported as missing");
+    helper.call("stat",fixture.root/"deleted-project",{},nullptr,false);
     write(fixture.root/"notify","external update"); check(helper.event(),"inotify did not request a refresh");
     helper.eof();
 }

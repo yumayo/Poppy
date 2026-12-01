@@ -293,6 +293,12 @@ public:
         } catch (const std::exception& error) { result.error = error.what(); }
         return result;
     }
+    std::optional<bool> directoryExists(const ResourceId& path) override {
+        try {
+            const auto response = call("stat", path, {{"followLinks", "1"}, {"allowMissing", "1"}});
+            return field(response.metadata, "missing") != "1" && field(response.metadata, "directory") == "1";
+        } catch (const std::exception&) { return std::nullopt; }
+    }
     ProviderListing listDirectory(const ResourceId& path, bool requireAccess = false) override {
         ProviderListing result;
         try { const auto response = call("listDirectory", path, {{"requireAccess", requireAccess ? "1" : "0"}}); result.truncated = field(response.metadata, "truncated") == "1"; for (const auto& item : response.entries) { const bool unsupported = field(item, "unsupported") == "1"; result.entries.push_back({unsupported ? ResourceId{} : path.at(field(item, "path")), field(item, "directory") == "1", field(item, "link") == "1", unsupported, wide(field(item, "name"))}); } } catch (const std::exception& error) { result.error = wide(error.what()); }

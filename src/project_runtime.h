@@ -4,6 +4,7 @@
 #include "ai_status_win.h"
 #include "navigation_history.h"
 #include <memory>
+#include <optional>
 
 namespace poppy {
 class ShutdownProgress;
@@ -24,6 +25,10 @@ public:
     void disconnect(ShutdownProgress* progress = nullptr);
     bool canClose();
     void revalidate();
+    // Checks whether a connected WSL project's folder still exists on a worker.
+    // Returns false without calling done when nothing was queued; done receives
+    // an empty value when the check failed.
+    bool checkRoot(std::function<void(std::optional<bool>)> done);
     void setDpi(UINT dpi);
     void poll();
     bool animateAiStatus(bool present = false);

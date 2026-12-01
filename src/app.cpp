@@ -604,6 +604,8 @@ private:
     std::shared_ptr<ProjectProvider> localProvider_ = createProjectProvider({});
     std::shared_ptr<ProjectProvider> fileProvider(const ResourceId& path) const { return path.wsl() ? provider_ : localProvider_; }
     bool connecting_ = false, connected_ = false, active_ = false;
+    // The WSL project folder was found deleted by the last checkRoot.
+    bool rootMissing_ = false, rootChecking_ = false;
     bool watchLimited_ = false;
     void connectRemote();
     std::wstring status_ = L"Ready  ·  Ctrl+O: open folder";
@@ -4447,6 +4449,24 @@ bool ProjectRuntime::canClose() {
     return true;
 }
 void ProjectRuntime::revalidate() { PostMessageW(window(), WM_APP+13, 0, 0); }
+bool ProjectRuntime::checkRoot(std::function<void(std::optional<bool>)> done) {
+    auto& impl = *impl_;
+    if (!impl.root_.wsl() || !impl.provider_ || impl.connecting_ || !impl.connected_ || impl.rootChecking_ || impl.provider_->state() != ConnectionState::Ready) return false;
+    impl.rootChecking_ = true;
+    const auto root = impl.root_; const auto provider = impl.provider_; const bool missing = impl.rootMissing_; const auto generation = impl.generation_;
+    impl.worker_->submit(L"stat-root", [&impl, root, provider, missing, generation, done = std::move(done)] {
+        auto exists = provider->directoryExists(root);
+        // inotify dropped the watch with the deleted folder. Connecting again
+        // watches the recreated folder.
+        if (exists && *exists && missing) { try { provider->connect(root); } catch (const std::exception&) { exists.reset(); } }
+        impl.worker_->complete([&impl, generation, exists, done] {
+            impl.rootChecking_ = false;
+            if (generation == impl.generation_ && exists) impl.rootMissing_ = !*exists;
+            done(generation == impl.generation_ ? exists : std::nullopt);
+        });
+    });
+    return true;
+}
 void ProjectRuntime::initialize(const ResourceId& path, const ProjectSession& state, bool saved) { if (saved) impl_->initialState_ = state; impl_->openFolder(path); }
 void ProjectRuntime::rememberFocus() {
     // Only a control inside this project can be restored; keep the last one otherwise.

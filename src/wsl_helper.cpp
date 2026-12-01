@@ -605,8 +605,13 @@ void Server::execute(const std::shared_ptr<Request>& r) {
         } else if (op == "connect") {
             const auto p = real(path(r->message)); struct stat info{}; if (stat(p.c_str(), &info)) failure("Cannot inspect project"); if (!S_ISDIR(info.st_mode)) throw std::runtime_error("The project path is not a directory"); watch(p); reply(*r, {{"path", p}, {"done", "1"}});
         } else if (op == "stat") {
-            const auto p = path(r->message); struct stat info{}; if (lstat(p.c_str(), &info)) failure("Cannot inspect resource");
-            reply(*r, {{"version", stamp(info)}, {"directory", S_ISDIR(info.st_mode) ? "1" : "0"}, {"link", S_ISLNK(info.st_mode) ? "1" : "0"}, {"done", "1"}});
+            const auto p = path(r->message); struct stat info{};
+            const bool follow = field(r->message, "followLinks") == "1";
+            if (follow ? ::stat(p.c_str(), &info) : lstat(p.c_str(), &info)) {
+                // A deleted project folder is an answer, not a failure.
+                if (field(r->message, "allowMissing") != "1" || (errno != ENOENT && errno != ENOTDIR)) failure("Cannot inspect resource");
+                reply(*r, {{"missing", "1"}, {"done", "1"}});
+            } else reply(*r, {{"version", stamp(info)}, {"directory", S_ISDIR(info.st_mode) ? "1" : "0"}, {"link", S_ISLNK(info.st_mode) ? "1" : "0"}, {"done", "1"}});
         } else if (op == "readFile") {
             const auto mode = field(r->message, "readMode");
             if (!mode.empty() && mode != "preview" && mode != "tail" && mode != "window") throw std::runtime_error("Unsupported file read mode");

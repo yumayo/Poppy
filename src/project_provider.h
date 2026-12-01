@@ -53,6 +53,8 @@ public:
         const ContentPublish& publish, const std::function<bool()>& cancelled) = 0;
     virtual ProcessResult git(const std::vector<std::wstring>& args, const ResourceId& directory, const std::atomic<bool>* cancelled) = 0;
     virtual GitRepositoryScan gitRepositories(const ResourceId& root, const std::function<bool()>& cancelled) = 0;
+    // True or false when known; empty when the check itself failed, such as while disconnected.
+    virtual std::optional<bool> directoryExists(const ResourceId&) { return std::nullopt; }
     virtual ConnectionState state() const { return ConnectionState::Ready; }
     virtual std::wstring error() const { return {}; }
     virtual uint64_t revision() const { return 0; }

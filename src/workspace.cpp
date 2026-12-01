@@ -581,19 +581,24 @@ bool Workspace::stopping(HWND window) const{
     return false;
 }
 void Workspace::checkFolder(OpenProject& project) {
-    if (!project.runtime->ready() || project.path.wsl()) return;
+    // A queued WSL check is still answered; a newer one would only be refused.
+    if (!project.runtime->ready() || (project.path.wsl() && project.statPending)) return;
     const auto path = project.path; const auto id = project.id; const auto request = ++project.statRequest;
+    const auto apply = [this, id, request](std::optional<bool> exists) {
+        const auto project = find(id); if (closing_ || !project || project->statRequest != request) return;
+        project->statPending = false;
+        // Keep the last answer while WSL is disconnected or the check failed.
+        if (!exists) return;
+        const bool missing = !*exists;
+        const bool restored = project->missing && !missing; project->missing = missing;
+        if (restored) project->runtime->revalidate();
+        InvalidateRect(window_, nullptr, FALSE);
+    };
+    if (path.wsl()) { project.statPending = project.runtime->checkRoot(apply); return; }
     project.statPending = true;
-    storageWorker_->submit(L"stat:" + std::to_wstring(id), [this, path, id, request] {
-        std::error_code error; const bool missing = !fs::is_directory(path.local(), error);
-        storageWorker_->complete([this, id, request, missing] {
-            const auto project = find(id); if (closing_ || !project || project->statRequest != request) return;
-            project->statPending = false;
-            if (project->missing != missing) updateTools();
-            const bool restored = project->missing && !missing; project->missing = missing;
-            if (restored) project->runtime->revalidate();
-            InvalidateRect(window_, nullptr, FALSE);
-        });
+    storageWorker_->submit(L"stat:" + std::to_wstring(id), [this, path, id, apply] {
+        std::error_code error; const bool exists = fs::is_directory(path.local(), error);
+        storageWorker_->complete([apply, exists] { apply(exists); });
     });
 }
 void Workspace::markDirty(){if(!projects_.empty()){projects_[active_].dirty=true;projects_[active_].changedAt=GetTickCount64();}}
@@ -763,7 +768,7 @@ void Workspace::endProjectDrag(bool drop) {
 }
 std::wstring Workspace::subtitle(size_t index) const {
     const auto& path=projects_[index].path;
-    if (path.wsl()) { const auto state = projects_[index].runtime->connectionDescription(); return L"WSL · " + wide(path.location().distro) + (state.empty() || state == L"Connected" ? L"" : L" · " + state); }
+    if (path.wsl()) { const auto state = projects_[index].runtime->connectionDescription(); return L"WSL · " + wide(path.location().distro) + (state.empty() || state == L"Connected" ? L"" : L" · " + state) + (projects_[index].missing ? L" · Folder not found" : L""); }
     const auto name=path.filename().native();bool duplicate=false;
     for(size_t i=0;i<projects_.size();++i)if(i!=index&&CompareStringOrdinal(name.c_str(),-1,projects_[i].path.filename().native().c_str(),-1,TRUE)==CSTR_EQUAL)duplicate=true;
     const auto missing=projects_[index].missing?std::wstring{L"Folder not found"}:std::wstring{};
@@ -851,7 +856,7 @@ void Workspace::paint(){
             const int secondaryWidth=std::min(renderer_.textWidth(secondary),available/2);
             titleRight=textLeft+std::min(renderer_.textWidth(title),available-secondaryWidth);
             renderer_.label({textLeft,rect.top,titleRight,headingBottom},title,project.missing?muted:foreground);
-            renderer_.label({titleRight+changesSpace+px(8),rect.top,textRight,headingBottom},secondary,muted);
+            renderer_.label({titleRight+changesSpace+px(8),rect.top,textRight,headingBottom},secondary,project.missing?missingColor:muted);
         }else{
             titleRight=textLeft+std::min(renderer_.textWidth(title),std::max(0,textRight-textLeft-changesSpace));
             renderer_.label({textLeft,rect.top,titleRight,titleBottom},title,project.missing?muted:foreground);
