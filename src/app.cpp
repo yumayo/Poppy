@@ -4353,10 +4353,12 @@ bool ProjectRuntime::Impl::key(const MSG& message) {
             (message.wParam == VK_OEM_3 || (message.wParam == 'J' && !terminal_.contains(message.hwnd)))) { quickOpen_.close(); comparePicker_.close(); toggleTerminal(); return true; }
         if (terminal_.key(message)) return true;
         // Let every terminal session (and its rename input) receive its own keys,
-        // except Ctrl+P which still opens Quick Open from a terminal.
+        // except Ctrl+P (Quick Open) and Ctrl+Shift+F (SEARCH) which still work from a terminal.
         if (terminal_.contains(message.hwnd)) {
             if (message.message == WM_KEYDOWN && message.wParam == 'P' && (GetKeyState(VK_CONTROL) & 0x8000) &&
                 !(GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) { comparePicker_.close(); quickOpen_.show(); return true; }
+            if (message.message == WM_KEYDOWN && message.wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) &&
+                (GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) { quickOpen_.close(); comparePicker_.close(); selectSidebar(Sidebar::Search); return true; }
             return false;
         }
         if (gitCommit_.contains(message.hwnd)) return gitCommit_.key(message);
