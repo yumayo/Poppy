@@ -19,6 +19,20 @@ int main() {
             check(page.find("object-fit:contain") != std::string::npos, "Video page does not keep the aspect ratio");
             check(page.find("<script") == std::string::npos, "Video page needs scripts, which WebView2 has disabled");
         }
+        {
+            // WSL filenames may contain quotes and angle brackets, which must
+            // not close the src attribute or open a tag in the video page.
+            const auto project = ResourceId::wsl("Ubuntu", "/home/user", "user");
+            for (std::string_view name : {"\"><script>alert(1)</script>.mp4", "a' onerror='alert(1).mp4", "x\" autoplay onplay=\"alert(1).mp4", "&lt;%22.mp4"}) {
+                const auto uri = htmlFileUri(project / name);
+                check(uri.find_first_of("\"'<>& ") == std::string::npos, "File URI kept a character HTML interprets");
+                const auto page = videoPageHtml(uri);
+                // The whole name stays inside src="…", and no other tag appears.
+                check(page.find("<video src=\"" + uri + "\" controls") != std::string::npos && page.find("<script") == std::string::npos &&
+                    page.find('<', page.find("<video") + 1) == page.find("</video>"), "Filename escaped the video element");
+            }
+            check(htmlFileUri(project / std::string_view("\"><b>.mp4")) == "file://wsl.localhost/Ubuntu/home/user/%22%3E%3Cb%3E.mp4", "Quotes and angle brackets were not percent-encoded");
+        }
         check(htmlFileUri(local("C:/site/index.html")) == "file:///C:/site/index.html", "Drive URI changed");
         check(htmlFileUri(local("C:\\my site\\index #1%.html")) == "file:///C:/my%20site/index%20%231%25.html", "Windows filename was not escaped");
         check(htmlFileUri(local(u8"C:/日本語/🍀.html")) == "file:///C:/%E6%97%A5%E6%9C%AC%E8%AA%9E/%F0%9F%8D%80.html", "Unicode URI changed");
