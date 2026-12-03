@@ -3877,7 +3877,7 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
                 }
                 orderDiffFiles(*doc, order);
                 hideDiffFiles(*doc, hidden);
-                if (treeView) treeDiffFiles(*doc);
+                titleDiffFiles(*doc);
                 limitDiffContext(*doc);
             }
         }

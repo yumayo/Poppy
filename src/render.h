@@ -67,6 +67,8 @@ public:
     int textWidth(const std::wstring& text, bool italic = false) const;
     void label(const RECT& rect, const std::wstring& text, COLORREF color,
                UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, bool italic = false, int lineHeight = 0);
+    // A larger, bold UI-font line, laid out in rect and drawn only inside clip.
+    void title(const RECT& rect, const RECT& clip, const std::wstring& text, COLORREF color);
     // Lay text out in rect but draw only the part inside clip, so partly scrolled-out text keeps its position.
     void label(const RECT& rect, const RECT& clip, const std::wstring& text, COLORREF color,
                UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

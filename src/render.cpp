@@ -514,6 +514,26 @@ void Renderer::label(const RECT& rect, const std::wstring& text, COLORREF value,
     color(value);
     target_->DrawTextLayout(D2D1::Point2F(static_cast<float>(rect.left), static_cast<float>(rect.top)), layout.get(), brush_.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
+void Renderer::title(const RECT& rect, const RECT& clip, const std::wstring& text, COLORREF value) {
+    auto* format = uiFont_.get();
+    RECT visible{}; if (!target_ || !format || text.empty() || !IntersectRect(&visible, &rect, &clip)) return;
+    ComPtr<IDWriteTextLayout> layout;
+    auto& factory = factories().text;
+    if (FAILED(factory->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format,
+        static_cast<float>(rect.right - rect.left), static_cast<float>(rect.bottom - rect.top), layout.put()))) return;
+    const DWRITE_TEXT_RANGE all{0, static_cast<UINT32>(text.size())};
+    layout->SetFontSize(format->GetFontSize() * 1.3f, all); layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, all);
+    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    ComPtr<IDWriteInlineObject> ellipsis;
+    if (SUCCEEDED(factory->CreateEllipsisTrimmingSign(layout.get(), ellipsis.put()))) {
+        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        layout->SetTrimming(&trimming, ellipsis.get());
+    }
+    target_->PushAxisAlignedClip(rectangle(visible), D2D1_ANTIALIAS_MODE_ALIASED);
+    color(value);
+    target_->DrawTextLayout(D2D1::Point2F(static_cast<float>(rect.left), static_cast<float>(rect.top)), layout.get(), brush_.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    target_->PopAxisAlignedClip();
+}
 void Renderer::label(const RECT& rect, const RECT& clip, const std::wstring& text, COLORREF value, UINT flags) {
     RECT visible{}; if (!target_ || !IntersectRect(&visible, &rect, &clip)) return;
     target_->PushAxisAlignedClip(rectangle(visible), D2D1_ANTIALIAS_MODE_ALIASED);

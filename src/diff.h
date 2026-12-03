@@ -17,8 +17,9 @@ struct DiffDocument {
     std::vector<DiffRow> rows;
     // File boundaries in split-row order, separate from other metadata headings.
     std::vector<DiffFile> files;
-    // Tree headings: a file heading spans one row per folder, then its filename.
-    bool tree = false;
+    // Title headings: each file heading spans titleRows rows for a larger title.
+    bool titles = false;
+    static constexpr size_t titleRows = 2;
     // Split row index * 2, plus 1 for its added line. Context appears once.
     std::vector<uint32_t> inlineOrder;
     uint32_t maxColumns = 0;
@@ -46,9 +47,9 @@ void indexDiff(DiffDocument& document, bool fileHeadings = false, bool fileDetai
 void orderDiffFiles(DiffDocument& document, const std::vector<std::string>& paths);
 // Remove complete file patches, including headings and metadata, then reindex.
 void hideDiffFiles(DiffDocument& document, const std::vector<std::string>& paths);
-// Repeat each file heading row once per folder in its path so the heading
-// shows the tree on several rows. Apply after ordering/hiding files.
-void treeDiffFiles(DiffDocument& document);
+// Repeat each file heading row so it spans titleRows rows, room for a larger
+// bold title. Apply after ordering/hiding files.
+void titleDiffFiles(DiffDocument& document);
 // Limit a read-only comparison to changes and nearby unchanged source lines.
 // Apply after ordering/hiding files. Keep the full patch and its lexer states
 // so omitted lines do not change highlighting, source numbers or byte offsets.

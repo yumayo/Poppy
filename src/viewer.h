@@ -169,8 +169,8 @@ private:
     bool wrapping() const { return document_ && wordWrap_; }
     size_t diffRow(size_t visualRow) const { return wrapping() ? diffLayout_.row(visualRow).row : visualRow; }
     const DiffFile* stickyFile() const { return diff_ ? diff_->fileForRow(diffRow(static_cast<size_t>(top_)), inlineView_) : nullptr; }
-    // One pinned row per folder in the Tree view, then the filename.
-    int stickyRows(const DiffFile* file) const { return !file ? 0 : diff_->tree ? 1 + static_cast<int>(std::count(file->path.begin(), file->path.end(), '/')) : 1; }
+    // A file title spans DiffDocument::titleRows pinned rows.
+    int stickyRows(const DiffFile* file) const { return !file ? 0 : diff_->titles ? static_cast<int>(DiffDocument::titleRows) : 1; }
     int stickyRows() const { return stickyRows(stickyFile()); }
     int textGutter() const { return diff_ && inlineView_ ? 2 * gutter_ : gutter_; }
     int contentTop() const { return findBar_.visible() ? header_ : 0; }

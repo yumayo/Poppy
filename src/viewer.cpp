@@ -1434,13 +1434,13 @@ void Viewer::paint() {
         if (splitDiff()) dc.fill({middle, body, middle + 1, r.bottom}, border);
         if (diff_) {
             dc.font(Renderer::Font::Ui);
-            // File headings use the text color. Tree headings put each folder on its own
-            // row, indented like the tree, then the filename; otherwise one row shows the path.
-            const auto treeHeading = [&](const DiffFile& file, size_t level, int top, int bottom) {
-                std::string_view text = file.path;
-                if (!diff_->tree) { dc.label({14, top, r.right - 12, bottom}, wide(text), foreground); return; }
-                for (size_t i = 0; i < level && text.find('/') != text.npos; ++i) text.remove_prefix(text.find('/') + 1);
-                dc.label({14 + static_cast<int>(level) * MulDiv(16, dpi_, 96), top, r.right - 12, bottom}, wide(text.substr(0, text.find('/'))), foreground);
+            // File headings use the text color. A title spans all rows of its
+            // heading; each row draws only its own part, so partly scrolled
+            // titles keep their position.
+            const auto fileHeading = [&](const DiffFile& file, size_t level, int top, int bottom) {
+                if (!diff_->titles) { dc.label({14, top, r.right - 12, bottom}, wide(file.path), foreground); return; }
+                const int first = top - static_cast<int>(level) * cellHeight_;
+                dc.title({14, first, r.right - 12, first + static_cast<int>(DiffDocument::titleRows) * cellHeight_}, {0, top, r.right, bottom}, wide(file.path), foreground);
             };
             for (int screenRow = 0; screenRow < rows; ++screenRow) {
                 const size_t row = static_cast<size_t>(top_ + screenRow);
@@ -1452,7 +1452,7 @@ void Viewer::paint() {
                 const auto file = diff_->fileForRow(diffRow(row), inlineView_);
                 if (file && diff_->rows[file->row].heading == change.heading) {
                     const size_t index = diffRow(row), split = inlineView_ ? diff_->inlineOrder[index] / 2 : index;
-                    treeHeading(*file, split - file->row, y, y + cellHeight_);
+                    fileHeading(*file, split - file->row, y, y + cellHeight_);
                 } else dc.label({14, y, r.right - 12, y + cellHeight_}, wide(document_->line(change.heading - 1)), accent);
             }
             if (const auto file = body < r.bottom ? stickyFile() : nullptr) {
@@ -1461,7 +1461,7 @@ void Viewer::paint() {
                 const int bottom = std::min(body + stickyRows(file) * cellHeight_, static_cast<int>(r.bottom));
                 dc.fill({0, body, r.right, bottom}, panel);
                 for (int level = 0; level < stickyRows(file); ++level)
-                    treeHeading(*file, static_cast<size_t>(level), body + level * cellHeight_, std::min(body + (level + 1) * cellHeight_, bottom));
+                    fileHeading(*file, static_cast<size_t>(level), body + level * cellHeight_, std::min(body + (level + 1) * cellHeight_, bottom));
                 dc.fill({0, bottom - 1, r.right, bottom}, border);
             }
         }
