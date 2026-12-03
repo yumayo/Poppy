@@ -1049,6 +1049,15 @@ bool Viewer::selectSearch(size_t begin, size_t end, const std::string& query, bo
     if (csv_.active()) setCsvTable(false);
     revealFind_ = false; revealRange({begin, end}); return true;
 }
+int Viewer::stickyPush(const DiffFile* file) const {
+    const int rows = stickyRows(file);
+    for (int screenRow = 1; screenRow < rows; ++screenRow) {
+        const size_t row = static_cast<size_t>(top_ + screenRow);
+        if (row >= rowCount()) break;
+        if (diff_->fileForRow(diffRow(row), inlineView_) != file) return rows - screenRow;
+    }
+    return 0;
+}
 void Viewer::revealRange(TextMatch match) {
     stopSelection(); clearColumns();
     anchor_ = match.begin; caret_ = match.end; caretTrailing_ = false;
@@ -1458,10 +1467,12 @@ void Viewer::paint() {
             if (const auto file = body < r.bottom ? stickyFile() : nullptr) {
                 // Paint after both panes so the filename stays fixed across
                 // wrapping and horizontal scrolling, above all source cells.
-                const int bottom = std::min(body + stickyRows(file) * cellHeight_, static_cast<int>(r.bottom));
+                // The next file's heading slides it up one row at a time.
+                const int push = stickyPush(file), top = body - push * cellHeight_;
+                const int bottom = std::min(top + stickyRows(file) * cellHeight_, static_cast<int>(r.bottom));
                 dc.fill({0, body, r.right, bottom}, panel);
-                for (int level = 0; level < stickyRows(file); ++level)
-                    fileHeading(*file, static_cast<size_t>(level), body + level * cellHeight_, std::min(body + (level + 1) * cellHeight_, bottom));
+                for (int level = push; level < stickyRows(file); ++level)
+                    fileHeading(*file, static_cast<size_t>(level), top + level * cellHeight_, std::min(top + (level + 1) * cellHeight_, bottom));
                 dc.fill({0, bottom - 1, r.right, bottom}, border);
             }
         }

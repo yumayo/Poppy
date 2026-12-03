@@ -171,7 +171,9 @@ private:
     const DiffFile* stickyFile() const { return diff_ ? diff_->fileForRow(diffRow(static_cast<size_t>(top_)), inlineView_) : nullptr; }
     // A file title spans DiffDocument::titleRows pinned rows.
     int stickyRows(const DiffFile* file) const { return !file ? 0 : diff_->titles ? static_cast<int>(DiffDocument::titleRows) : 1; }
-    int stickyRows() const { return stickyRows(stickyFile()); }
+    // Rows the next file's heading has pushed the pinned heading up by.
+    int stickyPush(const DiffFile* file) const;
+    int stickyRows() const { const auto file = stickyFile(); return stickyRows(file) - stickyPush(file); }
     int textGutter() const { return diff_ && inlineView_ ? 2 * gutter_ : gutter_; }
     int contentTop() const { return findBar_.visible() ? header_ : 0; }
     size_t rowCount() const { return diff_ ? wrapping() ? diffLayout_.rows() : diff_->rowCount(inlineView_) : wrapping() ? textLayout_.rows() : document_->lines.size(); }
