@@ -54,7 +54,7 @@ struct SavedTerminal {
 };
 struct SavedSearch {
     std::string query, status = "Type to search this project.";
-    bool matchCase = false, respectIgnore = true;
+    bool matchCase = false, respectIgnore = true, regex = false;
     size_t selected = 0;
     int top = 0;
     std::vector<ContentMatch> matches;

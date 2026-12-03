@@ -418,7 +418,7 @@ private:
     bool hoverFileDrop(POINT screen);
     void dropFiles(const std::vector<std::wstring>& files);
     void recordEditorNavigation();
-    void openContentResult(const ContentMatch& match, const std::string& query, bool matchCase);
+    void openContentResult(const ContentMatch& match, const ContentSearchOptions& options);
     void applyContentResult(size_t index);
     void openWithDefaultApp(ResourceId path);
     void revealInFileExplorer(ResourceId path);
@@ -870,7 +870,7 @@ void ProjectRuntime::Impl::create() {
     quickOpen_.opened = [this](const ResourceId& path) { openFile(path); SetFocus(selectedWindow()); };
     quickOpen_.commanded = [this](const QuickOpenItem& command) { if (command.id == "compare-active-file") chooseFileComparison(); };
     searchPane_.create(window_, instance_);
-    searchPane_.opened = [this](const ContentMatch& match, const std::string& query, bool matchCase) { openContentResult(match, query, matchCase); };
+    searchPane_.opened = [this](const ContentMatch& match, const ContentSearchOptions& options) { openContentResult(match, options); };
     searchPane_.exit = [this] { SetFocus(selectedWindow()); };
     searchPane_.changed = [this] { if (owner_ && owner_->changed) owner_->changed(); };
     searchPane_.overlays = [this] {
@@ -3379,7 +3379,7 @@ void ProjectRuntime::Impl::openFile(const ResourceId& path, bool diff, bool reve
     focusedGroup_ = tabs_[index].group; for (auto& tab : tabs_) if (tab.group == focusedGroup_) tab.displayed = false; tabs_[index].displayed = true; activeTab_ = index; layout(); loadTab(false, focusedGroup_, revealExplorer);
     recordEditorNavigation();
 }
-void ProjectRuntime::Impl::openContentResult(const ContentMatch& match, const std::string& query, bool matchCase) {
+void ProjectRuntime::Impl::openContentResult(const ContentMatch& match, const ContentSearchOptions& options) {
     const auto path = (root_ / std::string_view(match.relative)).lexically_normal();
     if (!root_.contains(path)) { status(L"Invalid search result path."); return; }
     endTabDrag(); saveTab();
@@ -3387,7 +3387,7 @@ void ProjectRuntime::Impl::openContentResult(const ContentMatch& match, const st
     size_t index = static_cast<size_t>(found - tabs_.begin());
     if (found == tabs_.end()) { Tab tab; tab.path = path; index = openEditorFilePreview(tabs_, std::move(tab), dock_, focusedGroup_); }
     if (index >= tabs_.size()) { status(L"Cannot open file: too many tab groups."); return; }
-    auto& tab = tabs_[index]; tab.diff = false; tab.searchTarget = match; tab.searchQuery = query; tab.searchMatchCase = matchCase;
+    auto& tab = tabs_[index]; tab.diff = false; tab.searchTarget = match; tab.searchQuery = options.query; tab.searchMatchCase = options.matchCase; tab.searchRegex = options.regex;
     focusedGroup_ = tab.group;
     for (auto& current : tabs_) if (current.group == focusedGroup_) current.displayed = false;
     tab.displayed = true; activeTab_ = index; layout(); loadTab(false, focusedGroup_); SetFocus(selectedWindow());
@@ -3396,7 +3396,7 @@ void ProjectRuntime::Impl::openContentResult(const ContentMatch& match, const st
 void ProjectRuntime::Impl::applyContentResult(size_t index) {
     if (index >= tabs_.size() || !tabs_[index].searchTarget) return;
     auto& tab = tabs_[index]; const auto match = *tab.searchTarget; tab.searchTarget.reset();
-    if (!viewers_[tab.group].selectSearch(match.begin, match.end, tab.searchQuery, tab.searchMatchCase))
+    if (!viewers_[tab.group].selectSearch(match.begin, match.end, tab.searchQuery, tab.searchMatchCase, tab.searchRegex))
         status(L"File changed since the search. Press F5 in Search to refresh the results.");
 }
 void ProjectRuntime::Impl::openGitDiff(const ResourceId& path, GitDiffKind kind, std::string revision, bool allChanges, ResourceId root, bool fullContext) {

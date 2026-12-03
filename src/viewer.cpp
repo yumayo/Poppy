@@ -1026,12 +1026,25 @@ void Viewer::revealMatch() {
     if (!search_.current()) { InvalidateRect(window_, nullptr, FALSE); return; }
     revealRange(*search_.current());
 }
-bool Viewer::selectSearch(size_t begin, size_t end, const std::string& query, bool matchCase) {
+bool Viewer::selectSearch(size_t begin, size_t end, const std::string& query, bool matchCase, bool regex) {
     if (!document_ || diff_ || begin >= end || end > document_->text.size()) return false;
-    LiteralPattern pattern; pattern.assign(query, matchCase); TextSearchCursor cursor;
-    const auto text = std::string_view(document_->text).substr(begin, end - begin);
-    const auto match = pattern.next(text, cursor, text.size());
-    if (!match || match->begin != 0 || match->end != text.size()) return false;
+    if (regex) {
+        // The match must still be found at the same place within its line.
+        RegexPattern pattern; if (!pattern.assign(query, matchCase).empty()) return false;
+        const auto& lines = document_->lines;
+        const auto row = static_cast<size_t>(std::upper_bound(lines.begin(), lines.end(), begin) - lines.begin() - 1);
+        const size_t start = lines[row];
+        auto line = std::string_view(document_->text).substr(start, (row + 1 < lines.size() ? lines[row + 1] : document_->text.size()) - start);
+        if (!line.empty() && line.back() == '\n') line.remove_suffix(1);
+        bool found = false;
+        pattern.line(line, [&](const RegexMatch& match) { found = start + match.begin == begin && start + match.end == end; return !found && start + match.begin <= begin; });
+        if (!found) return false;
+    } else {
+        LiteralPattern pattern; pattern.assign(query, matchCase); TextSearchCursor cursor;
+        const auto text = std::string_view(document_->text).substr(begin, end - begin);
+        const auto match = pattern.next(text, cursor, text.size());
+        if (!match || match->begin != 0 || match->end != text.size()) return false;
+    }
     if (html_.active()) setHtmlPreview(false);
     if (csv_.active()) setCsvTable(false);
     revealFind_ = false; revealRange({begin, end}); return true;

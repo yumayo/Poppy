@@ -80,7 +80,7 @@ public:
     void find();
     void findNext(bool backwards = false);
     bool findKey(const MSG& message);
-    bool selectSearch(size_t begin, size_t end, const std::string& query, bool matchCase);
+    bool selectSearch(size_t begin, size_t end, const std::string& query, bool matchCase, bool regex = false);
     bool htmlAvailable() const { return htmlAllowed_ && document_ && !diff_ && isHtmlExtension(path_.extension().native()); }
     void setHtmlPreview(bool enabled);
     bool htmlPreview() const { return html_.active(); }

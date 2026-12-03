@@ -14,13 +14,14 @@ bool validSearchRelative(std::string_view relative) {
     return relative.back() != '/';
 }
 Message contentSearchMessage(const ContentSearchOptions& options) {
-    return {{"query", options.query}, {"matchCase", options.matchCase ? "1" : "0"}, {"respectIgnore", options.respectIgnore ? "1" : "0"},
+    return {{"query", options.query}, {"matchCase", options.matchCase ? "1" : "0"}, {"respectIgnore", options.respectIgnore ? "1" : "0"}, {"regex", options.regex ? "1" : "0"},
         {"resultLimit", std::to_string(std::min(options.resultLimit, contentResultLimit))}, {"resultBytes", std::to_string(std::min(options.resultBytes, contentResultBytes))}};
 }
 ContentSearchOptions contentSearchOptions(const Message& message, std::string_view exclusions) {
     ContentSearchOptions options; options.query = field(message, "query");
     if (!validContentQuery(options.query)) throw std::runtime_error("Invalid content search query");
     options.matchCase = field(message, "matchCase") == "1"; options.respectIgnore = field(message, "respectIgnore") != "0";
+    options.regex = field(message, "regex") == "1";
     options.resultLimit = std::min<size_t>(number(message, "resultLimit"), contentResultLimit);
     options.resultBytes = std::min<size_t>(number(message, "resultBytes"), contentResultBytes);
     if (exclusions.size() > 4 * 1024 * 1024) throw std::runtime_error("Too many unsaved file exclusions");

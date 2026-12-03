@@ -65,11 +65,11 @@ void SearchPane::status(std::wstring text) {
 std::wstring SearchPane::stoppedStatus() const { return std::to_wstring(matches_.size()) + L" matches · Search stopped. Press F5 to refresh."; }
 SavedSearch SearchPane::snapshot() {
     drain();
-    return {utf8(input_.query()), utf8(searching_ ? stoppedStatus() : status_), input_.matchCase(), respectIgnore_, selected_, top_, matches_};
+    return {utf8(input_.query()), utf8(searching_ ? stoppedStatus() : status_), input_.matchCase(), respectIgnore_, input_.regex(), selected_, top_, matches_};
 }
 void SearchPane::restore(const SavedSearch& state) {
-    cancel(); input_.restore(wide(state.query), state.matchCase); respectIgnore_ = state.respectIgnore;
-    options_ = {}; options_.query = state.query; options_.matchCase = state.matchCase; options_.respectIgnore = state.respectIgnore;
+    cancel(); input_.restore(wide(state.query), state.matchCase, state.regex); respectIgnore_ = state.respectIgnore;
+    options_ = {}; options_.query = state.query; options_.matchCase = state.matchCase; options_.respectIgnore = state.respectIgnore; options_.regex = state.regex;
     matches_ = state.matches; selected_ = std::min(state.selected, matches_.empty() ? size_t{0} : matches_.size() - 1);
     top_ = state.top; status(wide(state.status)); layout();
 }
@@ -87,7 +87,7 @@ void SearchPane::stop(ShutdownProgress* progress) {
 }
 void SearchPane::refresh() {
     cancel(); matches_.clear(); selected_ = 0; top_ = 0; layout();
-    options_ = {}; options_.query = utf8(input_.query()); options_.matchCase = input_.matchCase(); options_.respectIgnore = respectIgnore_;
+    options_ = {}; options_.query = utf8(input_.query()); options_.matchCase = input_.matchCase(); options_.respectIgnore = respectIgnore_; options_.regex = input_.regex();
     if (changed) changed();
     if (!active_ || input_.query().empty()) { status(L"Type to search this project."); return; }
     searching_ = true;
@@ -97,7 +97,7 @@ void SearchPane::start() {
     KillTimer(window_, debounce);
     if (!active_ || !provider_ || root_.empty()) { searching_ = false; status(L"Open a project to search."); return; }
     if (provider_->state() != ConnectionState::Ready) { searching_ = false; status(L"Project unavailable. Reconnect and press F5."); return; }
-    if (!validContentQuery(options_.query)) { searching_ = false; status(L"Enter a single-line search string."); return; }
+    if (const auto error = contentQueryError(options_); !error.empty()) { searching_ = false; status(wide(error)); return; }
     overlays_ = overlays ? overlays() : std::vector<SearchOverlay>{};
     for (const auto& overlay : overlays_) options_.excluded.push_back(overlay.relative);
     overlayIndex_ = overlayOffset_ = 0; overlaySummary_ = {}; overlayDone_ = overlays_.empty();
@@ -174,7 +174,7 @@ void SearchPane::move(int delta) {
     layout();
     if (changed) changed();
 }
-void SearchPane::accept() { if (selected_ < matches_.size() && opened) opened(matches_[selected_], options_.query, options_.matchCase); }
+void SearchPane::accept() { if (selected_ < matches_.size() && opened) opened(matches_[selected_], options_); }
 void SearchPane::paint() {
     Renderer::Paint paint(renderer_, window_); if (!paint) return;
     const auto r = Scrollbars::contentRect(window_); renderer_.fill(r, panel);

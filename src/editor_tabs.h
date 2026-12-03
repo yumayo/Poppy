@@ -23,6 +23,7 @@ struct EditorTab {
     std::string terminalId;
     // A file comparison shows this file on the left and path on the right.
     ResourceId comparePath = {};
+    bool searchRegex = false;
 };
 
 // History retains metadata only, including previews replaced by another file.

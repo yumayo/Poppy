@@ -63,6 +63,8 @@ constexpr const char* appLocations =
 constexpr const char* terminalShells =
     "CREATE TABLE IF NOT EXISTS terminal_settings (id INTEGER PRIMARY KEY CHECK(id=1), default_shell INTEGER NOT NULL);"
     "CREATE TABLE IF NOT EXISTS terminal_shells (terminal_id TEXT PRIMARY KEY, shell INTEGER NOT NULL);";
+constexpr const char* searchRegex =
+    "ALTER TABLE search_state ADD COLUMN regex INTEGER NOT NULL DEFAULT 0;";
 constexpr const char* contentSearchState =
     "CREATE TABLE IF NOT EXISTS search_state (id INTEGER PRIMARY KEY CHECK(id=1), query TEXT NOT NULL, match_case INTEGER NOT NULL, respect_ignore INTEGER NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, top INTEGER NOT NULL, visible INTEGER NOT NULL);"
     "CREATE TABLE IF NOT EXISTS search_results (position INTEGER PRIMARY KEY, relative TEXT NOT NULL, snippet TEXT NOT NULL, line INTEGER NOT NULL, column INTEGER NOT NULL, begin_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL);";
@@ -192,7 +194,7 @@ void projectSchema(Database& db) {
         "CREATE TABLE IF NOT EXISTS tabs (position INTEGER PRIMARY KEY, path TEXT NOT NULL, diff INTEGER NOT NULL,"
         " file_top INTEGER NOT NULL, file_left INTEGER NOT NULL, file_anchor INTEGER NOT NULL, file_caret INTEGER NOT NULL, file_after INTEGER NOT NULL,"
         " diff_top INTEGER NOT NULL, diff_left INTEGER NOT NULL, diff_anchor INTEGER NOT NULL, diff_caret INTEGER NOT NULL, diff_after INTEGER NOT NULL, pinned INTEGER NOT NULL);"
-        "CREATE TABLE IF NOT EXISTS expanded (path TEXT PRIMARY KEY);") + projectViews + splitViews + projectConnection + gitComparisons + wrappedViews + wrappedDiffViews + comparisonRepositories + terminalShells + contentSearchState + dockViews + terminalHosts + fileComparisons + terminalPins + largeFileViews + largeFileEnds + terminalAi).c_str(), {
+        "CREATE TABLE IF NOT EXISTS expanded (path TEXT PRIMARY KEY);") + projectViews + splitViews + projectConnection + gitComparisons + wrappedViews + wrappedDiffViews + comparisonRepositories + terminalShells + contentSearchState + dockViews + terminalHosts + fileComparisons + terminalPins + largeFileViews + largeFileEnds + terminalAi + searchRegex).c_str(), {
         "ALTER TABLE session ADD COLUMN diff_inline INTEGER NOT NULL DEFAULT 0;"
         "UPDATE session SET diff_inline=COALESCE((SELECT diff_inline FROM tabs WHERE diff<>0"
         " ORDER BY (position=(SELECT active_tab FROM session WHERE id=1)) DESC,position LIMIT 1),0);"
@@ -201,7 +203,7 @@ void projectSchema(Database& db) {
         "ALTER TABLE tabs DROP COLUMN file_inline;"
         "ALTER TABLE tabs DROP COLUMN diff_inline;",
         "ALTER TABLE session ADD COLUMN git_tree INTEGER NOT NULL DEFAULT 0;",
-        "ALTER TABLE tabs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;", projectViews, splitViews, projectConnection, gitComparisons, wrappedViews, wrappedDiffViews, comparisonRepositories, terminalShells, contentSearchState, dockViews, terminalHosts, fileComparisons, terminalPins, largeFileViews, largeFileEnds, terminalAi});
+        "ALTER TABLE tabs ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;", projectViews, splitViews, projectConnection, gitComparisons, wrappedViews, wrappedDiffViews, comparisonRepositories, terminalShells, contentSearchState, dockViews, terminalHosts, fileComparisons, terminalPins, largeFileViews, largeFileEnds, terminalAi, searchRegex});
 }
 }
 struct Storage::Impl {
@@ -370,11 +372,12 @@ std::optional<ProjectSession> Storage::loadProject(const std::string& key, const
     }
     Statement terminalGroups(db, "SELECT terminal_id,pane,displayed FROM terminal_groups");
     while (terminalGroups.row()) for (auto& terminal : state.terminals) if (terminal.id == terminalGroups.text(0)) { terminal.group = bounded(terminalGroups.number(1), 0, DockLayout::maxGroups - 1); terminal.displayed = terminalGroups.number(2) != 0; break; }
-    Statement search(db, "SELECT query,match_case,respect_ignore,status,selected,top,visible FROM search_state WHERE id=1");
+    Statement search(db, "SELECT query,match_case,respect_ignore,status,selected,top,visible,regex FROM search_state WHERE id=1");
     if (search.row()) {
         state.search.query = search.text(0); state.search.matchCase = search.number(1) != 0; state.search.respectIgnore = search.number(2) != 0;
         state.search.status = search.text(3); state.search.selected = static_cast<size_t>(bounded(search.number(4), 0, static_cast<int>(contentResultLimit - 1)));
         state.search.top = bounded(search.number(5), 0, static_cast<int>(contentResultLimit - 1)); state.searchSidebar = search.number(6) != 0;
+        state.search.regex = search.number(7) != 0;
     }
     Statement results(db, "SELECT relative,snippet,line,column,begin_offset,end_offset FROM search_results ORDER BY position LIMIT 2001");
     size_t resultBytes = 0;
@@ -454,9 +457,9 @@ void Storage::saveProject(const std::string& key, const std::string& path, const
     }
     Statement terminalGroups(db, "INSERT INTO terminal_groups VALUES(?,?,?)");
     for (const auto& terminal : state.terminals) { terminalGroups.text(1, terminal.id); terminalGroups.number(2, terminal.group); terminalGroups.number(3, terminal.displayed); terminalGroups.run(); terminalGroups.reset(); }
-    Statement search(db, "INSERT OR REPLACE INTO search_state VALUES(1,?,?,?,?,?,?,?)");
+    Statement search(db, "INSERT OR REPLACE INTO search_state(id,query,match_case,respect_ignore,status,selected,top,visible,regex) VALUES(1,?,?,?,?,?,?,?,?)");
     search.text(1, state.search.query); search.number(2, state.search.matchCase); search.number(3, state.search.respectIgnore); search.text(4, state.search.status);
-    search.number(5, static_cast<sqlite3_int64>(state.search.selected)); search.number(6, state.search.top); search.number(7, state.searchSidebar); search.run();
+    search.number(5, static_cast<sqlite3_int64>(state.search.selected)); search.number(6, state.search.top); search.number(7, state.searchSidebar); search.number(8, state.search.regex); search.run();
     db.exec("DELETE FROM search_results");
     Statement result(db, "INSERT INTO search_results VALUES(?,?,?,?,?,?,?)");
     for (size_t i = 0; i < state.search.matches.size(); ++i) {

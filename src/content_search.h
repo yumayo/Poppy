@@ -14,7 +14,7 @@ struct ContentMatch {
 };
 struct ContentSearchOptions {
     std::string query;
-    bool matchCase = false, respectIgnore = true;
+    bool matchCase = false, respectIgnore = true, regex = false;
     size_t resultLimit = contentResultLimit, resultBytes = contentResultBytes;
     unsigned workers = 2;
     std::vector<std::string> excluded; // Dirty buffers are searched on the UI thread.
@@ -27,6 +27,8 @@ struct ContentSearchSummary {
 using ContentPublish = std::function<bool(std::vector<ContentMatch>)>;
 size_t contentMatchBytes(const ContentMatch& match);
 bool validContentQuery(std::string_view query);
+// Empty when the options can be searched; otherwise a message for the user.
+std::string contentQueryError(const ContentSearchOptions& options);
 
 // Incremental, bounded decoder/matcher, also used for live dirty buffers.
 // Results stay local until validation finishes, so binary/invalid files never
@@ -41,8 +43,14 @@ public:
     std::vector<ContentMatch> take();
 private:
     void scalar(char32_t ch, std::string_view bytes);
-    void hit();
+    void hit(size_t begin, size_t end, size_t column);
+    void append(std::string_view bytes, size_t at);
+    void flush(bool more);
     LiteralPattern pattern_;
+    RegexPattern regex_;
+    std::string segment_; // Regex: the unsearched part of the current line.
+    size_t segmentStart_ = 0, segmentColumn_ = 0, segmentScalars_ = 0;
+    bool regexMode_ = false, carriage_ = false, finished_ = false;
     std::string relative_, pending_;
     std::vector<ContentMatch> results_;
     std::array<char, 4096> history_{};

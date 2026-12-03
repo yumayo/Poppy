@@ -32,32 +32,41 @@ bool validContentQuery(std::string_view query) {
     }
     return units <= 512;
 }
+std::string contentQueryError(const ContentSearchOptions& options) {
+    if (!validContentQuery(options.query)) return "Enter a single-line search string.";
+    if (options.regex) return RegexPattern{}.assign(options.query, options.matchCase);
+    return {};
+}
 ContentScanner::ContentScanner(std::string relative, const ContentSearchOptions& options, bool decodedUtf8)
     : relative_(std::move(relative)), queryBytes_(options.query.size()),
       limit_(std::min(options.resultLimit, contentResultLimit)), byteLimit_(std::min(options.resultBytes, contentResultBytes)), encoding_(decodedUtf8 ? 1 : 0) {
-    pattern_.assign(validContentQuery(options.query) ? options.query : std::string{}, options.matchCase);
+    regexMode_ = options.regex;
+    if (!validContentQuery(options.query)) return;
+    if (regexMode_) regex_.assign(options.query, options.matchCase);
+    else pattern_.assign(options.query, options.matchCase);
     for (const unsigned char ch : options.query) if ((ch & 0xc0) != 0x80) ++queryColumns_;
 }
-void ContentScanner::hit() {
+// begin/end are document offsets still in history_; column is one-based.
+void ContentScanner::hit(size_t matchBegin, size_t matchEnd, size_t column) {
     if (results_.size() >= limit_) { limited_ = true; return; }
     ContentMatch result; result.relative = relative_; result.line = line_;
-    result.column = static_cast<uint32_t>(column_ - queryColumns_ + 1);
-    result.begin = offset_ - queryBytes_; result.end = offset_;
+    result.column = static_cast<uint32_t>(column);
+    result.begin = matchBegin; result.end = matchEnd;
     size_t begin = std::max(lineStart_, result.begin > 128 ? result.begin - 128 : 0);
     while (begin < result.begin && (static_cast<unsigned char>(history_[begin % history_.size()]) & 0xc0) == 0x80) ++begin;
-    const size_t end = std::min(offset_, begin + 500);
+    const size_t end = std::min(matchEnd, begin + 500);
     if (begin > lineStart_) result.snippet = u8"…";
     for (size_t p = begin; p < end; ++p) {
         const auto ch = history_[p % history_.size()];
         result.snippet += static_cast<unsigned char>(ch) < 32 ? ' ' : ch;
     }
-    if (end < offset_ && !result.snippet.empty() && (static_cast<unsigned char>(history_[end % history_.size()]) & 0xc0) == 0x80) {
+    if (end < matchEnd && !result.snippet.empty() && (static_cast<unsigned char>(history_[end % history_.size()]) & 0xc0) == 0x80) {
         // A truncated snippet ends before its final, incomplete UTF-8 scalar.
         size_t p = result.snippet.size() - 1;
         while (p && (static_cast<unsigned char>(result.snippet[p]) & 0xc0) == 0x80) --p;
         result.snippet.resize(p);
     }
-    if (end < offset_) result.snippet += u8"…";
+    if (end < matchEnd) result.snippet += u8"…";
     const auto size = contentMatchBytes(result);
     if (size > byteLimit_ - std::min(bytes_, byteLimit_)) { limited_ = true; return; }
     bytes_ += size; results_.push_back(std::move(result));
@@ -66,14 +75,39 @@ void ContentScanner::scalar(char32_t ch, std::string_view bytes) {
     if (!ch) { binary_ = true; return; }
     if (offset_ + bytes.size() > maxFileBytes) { large_ = true; return; }
     ++column_;
+    if (regexMode_) {
+        // A line's final '\r' is held back so "$" matches before CRLF.
+        if (ch == '\n') { carriage_ = false; flush(false); }
+        else {
+            if (carriage_) { carriage_ = false; append("\r", offset_ - 1); }
+            if (ch == '\r') carriage_ = true;
+            else append(bytes, offset_);
+        }
+    }
     for (unsigned char byte : bytes) {
         history_[offset_ % history_.size()] = static_cast<char>(byte); ++offset_;
-        if (pattern_.consume(byte, matched_)) hit();
+        if (!regexMode_ && pattern_.consume(byte, matched_)) hit(offset_ - queryBytes_, offset_, column_ - queryColumns_ + 1);
     }
     if (ch == '\n') { ++line_; column_ = 0; lineStart_ = offset_; matched_ = 0; if (line_ > 1000000) large_ = true; }
 }
+// Appends one scalar found at document offset `at`. Segments split exactly
+// like RegexPattern::line.
+void ContentScanner::append(std::string_view bytes, size_t at) {
+    if (segment_.size() + bytes.size() > RegexPattern::segmentBytes) flush(true);
+    if (segment_.empty()) { segmentStart_ = at; segmentColumn_ += segmentScalars_; segmentScalars_ = 0; }
+    segment_.append(bytes); ++segmentScalars_;
+}
+void ContentScanner::flush(bool more) {
+    const bool continued = segmentStart_ > lineStart_;
+    regex_.segment(segment_, continued, more, [&](const RegexMatch& match) {
+        hit(segmentStart_ + match.begin, segmentStart_ + match.end, segmentColumn_ + match.column + 1);
+        return !limited_;
+    });
+    segment_.clear();
+    if (!more) { segmentColumn_ = segmentScalars_ = 0; }
+}
 bool ContentScanner::feed(std::string_view bytes, bool final) {
-    if (binary_ || large_ || pattern_.empty()) return false;
+    if (binary_ || large_ || (regexMode_ ? regex_.empty() : pattern_.empty())) return false;
     if (bytes.size() > 64 * 1024) {
         for (size_t p = 0; p < bytes.size(); p += 64 * 1024) if (!feed(bytes.substr(p, 64 * 1024))) return false;
         return !final || feed({}, true);
@@ -113,6 +147,7 @@ bool ContentScanner::feed(std::string_view bytes, bool final) {
     }
     pending_.erase(0, p);
     if (final && !pending_.empty()) binary_ = true;
+    if (final && regexMode_ && !binary_ && !large_ && !finished_) { finished_ = true; carriage_ = false; flush(false); }
     if (binary_ || large_) { results_.clear(); return false; }
     return true;
 }
@@ -255,6 +290,7 @@ ContentSearchSummary searchContents(const fs::path& root, const ContentSearchOpt
     const ContentPublish& publish, const std::function<bool()>& cancelled) {
     ContentSearchSummary summary;
     if (!validContentQuery(options.query)) { summary.error = "Enter a single-line UTF-8 search string (up to 512 UTF-16 units)."; return summary; }
+    if (auto error = contentQueryError(options); !error.empty()) { summary.error = std::move(error); return summary; }
     if (!options.resultLimit || !options.resultBytes) { summary.limited = true; return summary; }
     struct Task { fs::path path; std::string relative; };
     std::mutex mutex, delivery; std::condition_variable condition;

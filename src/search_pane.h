@@ -23,7 +23,7 @@ public:
     void restore(const SavedSearch& state);
     HWND window() const { return window_; }
     std::function<std::vector<SearchOverlay>()> overlays;
-    std::function<void(const ContentMatch&, const std::string&, bool)> opened;
+    std::function<void(const ContentMatch&, const ContentSearchOptions&)> opened;
     std::function<void()> exit;
     std::function<void()> changed;
 private:

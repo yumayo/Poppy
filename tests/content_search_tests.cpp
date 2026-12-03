@@ -1,5 +1,6 @@
 #include "content_search.h"
 #include "content_search_protocol.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -29,6 +30,41 @@ std::vector<ContentMatch> scan(std::string_view bytes, const std::string& query,
     ContentSearchOptions options; options.query = query; ContentScanner scanner("file.txt", options, canonical);
     for (size_t p = 0; p < bytes.size(); p += chunk) scanner.feed(bytes.substr(p, chunk));
     scanner.feed({}, true); return scanner.take();
+}
+std::vector<ContentMatch> scanRegex(std::string_view bytes, const std::string& query, size_t chunk = 1, bool matchCase = false) {
+    ContentSearchOptions options; options.query = query; options.regex = true; options.matchCase = matchCase; ContentScanner scanner("file.txt", options);
+    for (size_t p = 0; p < bytes.size(); p += chunk) scanner.feed(bytes.substr(p, chunk));
+    scanner.feed({}, true); return scanner.take();
+}
+void regex() {
+    const std::string text = u8"int foo = 1;\r\n日本🙂 foo42 bar\r\nFOO7\nlast foo";
+    for (const size_t chunk : {size_t{1}, size_t{3}, size_t{4096}}) {
+        const auto matches = scanRegex(text, R"(foo\d+)", chunk);
+        check(matches.size() == 2, "Regex search missed or added matches");
+        check(matches[0].line == 2 && matches[0].column == 5 && text.substr(matches[0].begin, matches[0].end - matches[0].begin) == "foo42", "Regex offsets or Unicode columns failed");
+        check(matches[1].line == 3 && matches[1].column == 1 && text.substr(matches[1].begin, matches[1].end - matches[1].begin) == "FOO7", "Case-insensitive regex failed");
+        check(matches[0].snippet.find("foo42") != std::string::npos, "Regex snippet lost its match");
+    }
+    check(scanRegex(text, R"(foo\d+)", 1, true).size() == 1, "Case-sensitive regex failed");
+    const auto anchors = scanRegex(text, "^\\w+$|bar$|^last");
+    check(anchors.size() == 3 && anchors[0].line == 2 && anchors[1].line == 3 && anchors[2].line == 4, "Regex line anchors failed around CRLF");
+    check(scanRegex(text, "x*").empty(), "Empty regex matches were reported");
+    check(scanRegex(text, "🙂").size() == 1 && scanRegex(text, u8"日.🙂").size() == 1, "Regex did not treat non-BMP text as one character");
+    std::string long_line(5000, 'a'); long_line += "needle"; long_line += std::string(3000, 'b');
+    const auto far = scanRegex(long_line, "need+le|a+b");
+    check(!far.empty() && std::any_of(far.begin(), far.end(), [&](const ContentMatch& m) { return m.begin == 5000 && m.column == 5001; }), "Regex segments lost a match in a long line");
+    RegexPattern pattern; check(pattern.assign(R"(need+le|a+b)", false).empty(), "Valid regex was rejected");
+    bool found = false; pattern.line(long_line, [&](const RegexMatch& m) { found = found || (m.begin == 5000 && m.end == 5006); return true; });
+    check(found, "Line matching differs from the scanner");
+    ContentSearchOptions options; options.query = "(unclosed"; options.regex = true;
+    check(!contentQueryError(options).empty(), "An invalid regex was accepted");
+    options.regex = false; check(contentQueryError(options).empty(), "A literal query was parsed as regex");
+    Fixture fixture; fixture.file("a.txt", "alpha 12\nbeta 3\n"); fixture.file("b.txt", "gamma\n");
+    options.query = R"([a-z]+ \d+)"; options.regex = true; size_t count = 0;
+    const auto summary = searchContents(fixture.root, options, [&](std::vector<ContentMatch> batch) { count += batch.size(); return true; });
+    check(summary.files == 2 && count == 2 && summary.error.empty(), "Project regex search failed");
+    options.query = "(";
+    check(!searchContents(fixture.root, options, {}).error.empty(), "Project search accepted an invalid regex");
 }
 void decoding() {
     const std::string text = u8"zero\r\n日本語🙂 needle\r\nNEEDLE\n";
@@ -99,10 +135,10 @@ void limitsAndCancellation() {
 }
 void protocol() {
     using namespace poppy::wsl;
-    ContentSearchOptions options; options.query = u8"日本🙂"; options.matchCase = true; options.respectIgnore = false;
+    ContentSearchOptions options; options.query = u8"日本🙂"; options.matchCase = true; options.respectIgnore = false; options.regex = true;
     const std::string name = u8"資料/back\\slash\nfile.cpp"; std::string excluded = name; excluded += '\0';
     const auto decoded = contentSearchOptions(decodeMessage(encodeMessage(contentSearchMessage(options))), excluded);
-    check(decoded.query == options.query && decoded.matchCase && !decoded.respectIgnore && decoded.excluded.size() == 1 && decoded.excluded[0] == name, "Search options changed on the wire");
+    check(decoded.query == options.query && decoded.matchCase && !decoded.respectIgnore && decoded.regex && decoded.excluded.size() == 1 && decoded.excluded[0] == name, "Search options changed on the wire");
     ContentMatch match; match.relative = name; match.snippet = u8"日本🙂"; match.begin = 9; match.end = 19; match.line = 2; match.column = 4;
     const auto restored = contentMatchFromMessage(decodeMessage(encodeMessage(contentMatchMessage(match))));
     check(restored.relative == name && restored.begin == 9 && restored.line == 2 && restored.column == 4 && restored.snippet == match.snippet, "WSL result changed offsets or POSIX filenames");
@@ -143,7 +179,7 @@ void workload() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--workload") workload();
-        else { decoding(); traversalAndIgnore(); limitsAndCancellation(); protocol(); }
+        else { decoding(); regex(); traversalAndIgnore(); limitsAndCancellation(); protocol(); }
         std::cout << "Content search tests passed.\n"; return 0;
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
