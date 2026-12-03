@@ -1,11 +1,16 @@
 #include "find_bar.h"
 #include <algorithm>
 #include <imm.h>
+#include <cwctype>
 
 namespace poppy {
+namespace {
+// Double-click selects a run of one class: identifier characters, spaces, or other symbols.
+int wordClass(wchar_t ch) { return ch == L' ' || ch == L'\t' ? 0 : (std::iswalnum(ch) || ch == L'_' || ch >= 0x80) ? 1 : 2; }
+}
 void FindBar::create(HWND parent, HINSTANCE instance) {
     WNDCLASSW cls{}; cls.lpfnWndProc = procedure; cls.hInstance = instance;
-    cls.lpszClassName = L"PoppyFindBar"; cls.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
+    cls.lpszClassName = L"PoppyFindBar"; cls.style = CS_DBLCLKS; cls.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
     RegisterClassW(&cls);
     window_ = CreateWindowExW(0, cls.lpszClassName, L"Find in file", WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP,
         0, 0, 0, 0, parent, nullptr, instance, this);
@@ -62,6 +67,15 @@ size_t FindBar::next(size_t position) const {
     const auto ch = query_[position++];
     if (ch >= 0xd800 && ch <= 0xdbff && position < query_.size() && query_[position] >= 0xdc00 && query_[position] <= 0xdfff) ++position;
     return position;
+}
+void FindBar::selectWord(size_t position) {
+    if (query_.empty()) { anchor_ = caret_ = 0; return; }
+    if (position >= query_.size()) position = previous(query_.size());
+    const int kind = wordClass(query_[position]);
+    size_t begin = position, end = position;
+    while (begin && wordClass(query_[previous(begin)]) == kind) begin = previous(begin);
+    while (end < query_.size() && wordClass(query_[end]) == kind) end = next(end);
+    anchor_ = begin; caret_ = end;
 }
 void FindBar::replace(std::wstring text) {
     text.erase(std::remove_if(text.begin(), text.end(), [](wchar_t ch) { return ch < L' ' || ch == 127; }), text.end());
@@ -158,7 +172,7 @@ LRESULT FindBar::handle(UINT message, WPARAM a, LPARAM b) {
             highSurrogate_ = 0; text += ch; replace(std::move(text));
         }
         return 0;
-    case WM_LBUTTONDOWN: {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
         if (ime_.active()) return 0;
         SetFocus(window_);
         const POINT point{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
@@ -173,16 +187,20 @@ LRESULT FindBar::handle(UINT message, WPARAM a, LPARAM b) {
         const auto box = input();
         if (PtInRect(&box, point)) {
             const auto position = line_.hit(point.x);
-            caret_ = position; if (!(GetKeyState(VK_SHIFT) & 0x8000)) anchor_ = caret_; caretChanged();
+            if (message == WM_LBUTTONDBLCLK) selectWord(position);
+            else { caret_ = position; if (!(GetKeyState(VK_SHIFT) & 0x8000)) anchor_ = caret_; }
+            SetCapture(window_); caretChanged();
         }
         return 0;
     }
+    case WM_MOUSEMOVE: if (GetCapture() == window_) { caret_ = std::min(line_.hit(GET_X_LPARAM(b)), query_.size()); caretChanged(); } return 0;
+    case WM_LBUTTONUP: if (GetCapture() == window_) ReleaseCapture(); return 0;
     case WM_IME_SETCONTEXT: case WM_INPUTLANGCHANGE: case WM_IME_NOTIFY:
     case WM_IME_STARTCOMPOSITION: case WM_IME_ENDCOMPOSITION: case WM_IME_COMPOSITION:
         return ime_.handle(window_, message, a, b, [this] { caretChanged(); },
             [this](std::wstring text) { if (visible_) replace(std::move(text)); });
     case WM_SHOWWINDOW: if (!a) { ime_.cancel(window_); highSurrogate_ = 0; caretChanged(); } break;
-    case WM_DESTROY: ime_.clear(); if (GetFocus() == window_) DestroyCaret(); renderer_.discard(); return 0;
+    case WM_DESTROY: if (GetCapture() == window_) ReleaseCapture(); ime_.clear(); if (GetFocus() == window_) DestroyCaret(); renderer_.discard(); return 0;
     default: break;
     }
     return DefWindowProcW(window_, message, a, b);

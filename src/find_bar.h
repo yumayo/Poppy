@@ -26,6 +26,7 @@ private:
     void paint();
     void replace(std::wstring text);
     void caretChanged();
+    void selectWord(size_t position);
     void imePosition();
     size_t previous(size_t position) const;
     size_t next(size_t position) const;
