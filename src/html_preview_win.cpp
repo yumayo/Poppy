@@ -5,6 +5,7 @@
 #include <urlmon.h>
 #include <atomic>
 #include <cstring>
+#include <fstream>
 
 namespace poppy {
 namespace {
@@ -42,6 +43,14 @@ HMODULE loader() {
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     return module;
 }
+fs::path localAppData() {
+    PWSTR local = nullptr;
+    const auto error = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local);
+    if (FAILED(error)) throw std::runtime_error("The local application data folder is unavailable.");
+    fs::path result(local);
+    CoTaskMemFree(local);
+    return result;
+}
 bool sameUri(const std::wstring& expected, const wchar_t* actual) {
     if (!actual) return false;
     if (expected == actual) return true;
@@ -59,7 +68,9 @@ struct HtmlPreview::State : std::enable_shared_from_this<HtmlPreview::State> {
     std::wstring uri, message = L"Loading HTML preview…";
     std::wstring pendingUri;
     UINT64 navigationId = 0;
-    bool active = false, starting = false, failed = false;
+    bool active = false, starting = false, failed = false, video = false;
+    // The generated page that holds the current video.
+    fs::path page;
     std::function<void()> changed, focused;
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
@@ -68,8 +79,8 @@ struct HtmlPreview::State : std::enable_shared_from_this<HtmlPreview::State> {
     void fail(HRESULT error) {
         starting = false; failed = true;
         if (controller) controller->put_IsVisible(FALSE);
-        status(L"HTML preview could not start.\nInstall Microsoft Edge WebView2 Runtime and place WebView2Loader.dll beside Poppy.exe.\n\nHRESULT " +
-            std::to_wstring(static_cast<unsigned long>(error)) + L"\n\nUse Source to return to the editor.");
+        status(std::wstring(video ? L"Video player" : L"HTML preview") + L" could not start.\nInstall Microsoft Edge WebView2 Runtime and place WebView2Loader.dll beside Poppy.exe.\n\nHRESULT " +
+            std::to_wstring(static_cast<unsigned long>(error)) + (video ? L"" : L"\n\nUse Source to return to the editor."));
     }
     void resized() {
         if (controller) { controller->put_Bounds(bounds); controller->NotifyParentWindowPositionChanged(); }
@@ -82,12 +93,28 @@ struct HtmlPreview::State : std::enable_shared_from_this<HtmlPreview::State> {
         const auto error = webview->Navigate(uri.c_str());
         if (FAILED(error)) fail(error);
     }
+    void removePage() {
+        if (page.empty()) return;
+        std::error_code ignored; fs::remove(page, ignored); page.clear();
+    }
     void hide() {
         if (!active) return;
         active = false; uri.clear(); pendingUri.clear(); navigationId = 0;
         if (controller) controller->put_IsVisible(FALSE);
-        // Hiding alone leaves timers, scripts and audio running in the old page.
+        // Hiding alone leaves timers, scripts, audio and video running in the old page.
         if (webview) { webview->Stop(); webview->Navigate(L"about:blank"); }
+        removePage();
+    }
+    // Writes the page that plays the video at videoUri and returns its URI.
+    std::wstring writeVideoPage(const std::string& videoUri) {
+        const auto folder = localAppData() / L"Poppy" / L"Video";
+        fs::create_directories(folder);
+        page = folder / (L"video-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+            std::to_wstring(reinterpret_cast<uintptr_t>(this)) + L".html");
+        std::ofstream file(page, std::ios::binary | std::ios::trunc);
+        file << videoPageHtml(videoUri);
+        if (!file.flush()) { removePage(); throw std::runtime_error("The video page could not be written."); }
+        return wide(htmlFileUri(page));
     }
     void created(HRESULT error, ICoreWebView2Controller* result) {
         starting = false;
@@ -130,7 +157,8 @@ struct HtmlPreview::State : std::enable_shared_from_this<HtmlPreview::State> {
                 args->get_WebErrorStatus(&error);
                 if (!success && error == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return;
                 state->controller->put_IsVisible(success);
-                state->status(success ? L"" : L"Cannot load this HTML file.\nCheck that it exists and is accessible from Windows.\nUse Source to return to the editor, then Preview to try again.");
+                state->status(success ? L"" : state->video ? L"Cannot load this video.\nCheck that it exists and is accessible from Windows." :
+                    L"Cannot load this HTML file.\nCheck that it exists and is accessible from Windows.\nUse Source to return to the editor, then Preview to try again.");
                 if (success && GetFocus() == state->parent) state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             });
         error = webview->add_NavigationCompleted(navigation, &token); navigation->Release();
@@ -168,18 +196,20 @@ struct HtmlPreview::State : std::enable_shared_from_this<HtmlPreview::State> {
         error = create(nullptr, profile.c_str(), nullptr, handler); handler->Release();
         if (FAILED(error)) fail(error);
     }
-    ~State() { if (controller) controller->Close(); }
+    ~State() { if (controller) controller->Close(); removePage(); }
 };
 HtmlPreview::~HtmlPreview() { close(); }
-void HtmlPreview::show(HWND parent, const ResourceId& path, const RECT& bounds) {
+void HtmlPreview::show(HWND parent, const ResourceId& path, const RECT& bounds) { open(parent, path, bounds, false); }
+void HtmlPreview::showVideo(HWND parent, const ResourceId& path, const RECT& bounds) { open(parent, path, bounds, true); }
+void HtmlPreview::open(HWND parent, const ResourceId& path, const RECT& bounds, bool video) {
     hide();
     if (state_ && (state_->parent != parent || state_->failed)) close();
     if (!state_) state_ = std::make_shared<State>();
-    state_->parent = parent; state_->bounds = bounds; state_->active = true;
+    state_->parent = parent; state_->bounds = bounds; state_->active = true; state_->video = video;
     state_->changed = changed; state_->focused = focused;
-    state_->status(L"Loading HTML preview…");
+    state_->status(video ? L"Loading video…" : L"Loading HTML preview…");
     try {
-        state_->uri = wide(htmlFileUri(path));
+        state_->uri = video ? state_->writeVideoPage(htmlFileUri(path)) : wide(htmlFileUri(path));
         state_->resized();
         if (state_->webview) state_->navigate();
         else if (!state_->starting) state_->start();

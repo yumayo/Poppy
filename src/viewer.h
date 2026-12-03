@@ -53,6 +53,10 @@ public:
     void edit(std::shared_ptr<EditBuffer> buffer, const ResourceId& path, bool preserve = false);
     void setGitBase(std::shared_ptr<const Document> before);
     void showImage(std::shared_ptr<const ImagePreview> image, const ResourceId& path);
+    // Plays a video file in WebView2 in place of a document.
+    void showVideo(const ResourceId& path);
+    // Only a video occupies the WebView2 page without a document behind it.
+    bool video() const { return html_.active() && !document_; }
     std::shared_ptr<EditBuffer> buffer() const { return edit_; }
     std::function<void()> changed, save, focused, diffLayoutChanged, statusChanged;
     std::function<void()> tailRequested;
@@ -75,7 +79,7 @@ public:
     State sessionState() const;
     void restore(const State& state);
     size_t documentBytes() const;
-    bool hasDocument() const { return document_ != nullptr || image_ != nullptr; }
+    bool hasDocument() const { return document_ != nullptr || image_ != nullptr || video(); }
     std::optional<std::wstring> searchSeed() const;
     void find();
     void findNext(bool backwards = false);

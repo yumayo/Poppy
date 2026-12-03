@@ -187,6 +187,8 @@ COLORREF stateColor(wchar_t state) {
 
 std::shared_ptr<FileResult> readDocument(ProjectProvider& provider, const ResourceId& path, FileReadMode mode = FileReadMode::Full, uint64_t offset = 0) {
     auto result = std::make_shared<FileResult>();
+    // A video is played from its file and never read as text.
+    if (isVideoExtension(path.extension().native())) { result->error = L"Video files can only be played, not shown as text."; return result; }
     auto file = provider.readFile(path, isImageExtension(path.extension().native()) ? FileReadMode::Full : mode, offset);
     if (!file.error.empty()) { result->error = file.error; return result; }
     if (isImageExtension(path.extension().native())) {
@@ -3727,6 +3729,16 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
                 status(L"File comparison · READ ONLY · F7: split / inline");
             });
         });
+        return;
+    }
+    if (!tab.diff && tab.diffKind != GitDiffKind::Commit && tab.diffKind != GitDiffKind::Compare && isVideoExtension(path.extension().native())) {
+        // WebView2 streams the file itself. Reloading the playing video on a
+        // file change would restart it.
+        if (preserve && viewers_[group].video()) return;
+        if (path.wsl() && !connected_) { viewers_[group].message(connecting_ ? L"Connecting to WSL…" : L"WSL disconnected. Press F5 to reconnect.", path); return; }
+        tabs_[index].buffer.reset();
+        viewers_[group].showVideo(path);
+        status(L"Video: " + path.filename().native() + L"  ·  READ ONLY");
         return;
     }
     if (!tab.allChanges && (tab.diffKind == GitDiffKind::Automatic || tab.diffKind == GitDiffKind::Changes)) shareBuffer(path);

@@ -8,6 +8,18 @@ bool isHtmlExtension(std::wstring_view extension) {
     for (auto& c : lower) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
     return lower == L".html" || lower == L".htm";
 }
+bool isVideoExtension(std::wstring_view extension) {
+    std::wstring lower(extension);
+    for (auto& c : lower) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+    for (auto video : {L".mp4", L".m4v", L".webm", L".ogv", L".mov", L".mkv"}) if (lower == video) return true;
+    return false;
+}
+std::string videoPageHtml(const std::string& videoUri) {
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><title>Video</title><style>"
+        "html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}"
+        "video{display:block;width:100%;height:100%;object-fit:contain;background:#000}"
+        "</style></head><body><video src=\"" + videoUri + "\" controls autoplay preload=\"auto\"></video></body></html>\n";
+}
 std::string htmlFileUri(const ResourceId& resource) {
     std::string path;
     if (resource.wsl()) {

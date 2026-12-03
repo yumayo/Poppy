@@ -452,6 +452,13 @@ void Viewer::showImage(std::shared_ptr<const ImagePreview> image, const Resource
     InvalidateRect(window_, nullptr, FALSE);
     if (statusChanged) statusChanged();
 }
+void Viewer::showVideo(const ResourceId& path) {
+    message(L"", path);
+    html_.showVideo(window_, path_, {});
+    scrollbars(); htmlLayout();
+    InvalidateRect(window_, nullptr, FALSE);
+    if (statusChanged) statusChanged();
+}
 void Viewer::htmlLayout() {
     html_.layout(Scrollbars::contentRect(window_));
 }
@@ -484,6 +491,7 @@ void Viewer::setCsvTable(bool enabled) {
 }
 std::wstring Viewer::textStatus() const {
     if (image_) return std::to_wstring(image_->width) + L" × " + std::to_wstring(image_->height) + L" px";
+    if (video()) return L"VIDEO";
     // A Git patch does not describe the source files' encoding or line endings.
     if (csvDiff_.active()) return csvDiff_.status();
     if (!document_ || diff_) return {};

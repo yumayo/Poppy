@@ -11,6 +11,14 @@ int main() {
     try {
         for (auto extension : {L".html", L".htm", L".HTML", L".HtM"}) check(isHtmlExtension(extension), "HTML extension rejected");
         for (auto extension : {L"", L"html", L".html.txt", L".xhtml", L".svg", L".js"}) check(!isHtmlExtension(extension), "Non-HTML extension accepted");
+        for (auto extension : {L".mp4", L".MP4", L".m4v", L".webm", L".ogv", L".mov", L".mkv"}) check(isVideoExtension(extension), "Video extension rejected");
+        for (auto extension : {L"", L"mp4", L".mp4.txt", L".mp3", L".gif", L".html"}) check(!isVideoExtension(extension), "Non-video extension accepted");
+        {
+            const auto page = videoPageHtml(htmlFileUri(local("C:/clips/my clip #1.mp4")));
+            check(page.find("<video src=\"file:///C:/clips/my%20clip%20%231.mp4\" controls") != std::string::npos, "Video page does not play the escaped file URI");
+            check(page.find("object-fit:contain") != std::string::npos, "Video page does not keep the aspect ratio");
+            check(page.find("<script") == std::string::npos, "Video page needs scripts, which WebView2 has disabled");
+        }
         check(htmlFileUri(local("C:/site/index.html")) == "file:///C:/site/index.html", "Drive URI changed");
         check(htmlFileUri(local("C:\\my site\\index #1%.html")) == "file:///C:/my%20site/index%20%231%25.html", "Windows filename was not escaped");
         check(htmlFileUri(local(u8"C:/日本語/🍀.html")) == "file:///C:/%E6%97%A5%E6%9C%AC%E8%AA%9E/%F0%9F%8D%80.html", "Unicode URI changed");
