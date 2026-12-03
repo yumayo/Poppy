@@ -417,6 +417,7 @@ private:
     void openFile(const ResourceId& path, bool diff = false, bool revealExplorer = true);
     bool hoverFileDrop(POINT screen);
     void dropFiles(const std::vector<std::wstring>& files);
+    void openDroppedFiles(const std::vector<ResourceId>& paths, int group);
     void recordEditorNavigation();
     void openContentResult(const ContentMatch& match, const ContentSearchOptions& options);
     void applyContentResult(size_t index);
@@ -3323,44 +3324,55 @@ bool ProjectRuntime::Impl::hoverFileDrop(POINT screen) {
             fileDropGroup_ = pane.group; return true;
         }
     }
-    return false;
+    // Outside the editor, a drop can still open folders as projects (and files
+    // in the focused group), but a terminal keeps the drop out of its view.
+    ClientToScreen(window_, &screen);
+    return !terminal_.contains(WindowFromPoint(screen));
 }
 void ProjectRuntime::Impl::dropFiles(const std::vector<std::wstring>& files) {
-    if (fileDropGroup_ < 0 || files.empty()) return;
+    if (files.empty()) return;
+    // -1: dropped outside the editor groups; files then open in the focused group.
     const int group = fileDropGroup_;
     // Checking Shell paths can touch a network share; keep that work off the UI thread.
     worker_->submit(L"file-drop:" + std::to_wstring(nextId_++), [this, files, group] {
         std::vector<ResourceId> paths;
+        std::vector<fs::path> folders;
         for (const auto& file : files) {
             const auto attributes = GetFileAttributesW(file.c_str());
-            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            // A dropped folder opens as a project; the Workspace resolves
+            // \\wsl.localhost\… folders to their WSL distribution.
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) { folders.push_back(fs::path(file)); continue; }
             // ResourceId keeps the \\host of a UNC path (\\wsl.localhost\…), which
             // std::filesystem normalization drops under MinGW.
             paths.push_back(ResourceId(fs::path(file)).lexically_normal());
         }
-        worker_->complete([this, paths = std::move(paths), group] {
-            if (paths.empty()) { status(L"Drop files onto the editor to open them. Folders cannot be opened as tabs."); return; }
-            endTabDrag(); saveTab();
-            const int destination = dock_.pane(group) ? group : dock_.topGroup();
-            std::set<int> changed;
-            for (auto path : paths) {
-                // Open File Explorer's WSL UNC alias through the project's own
-                // connection: it reuses project tabs, and files outside the
-                // project folder in the same distribution save through WSL too.
-                const auto projectPath = explorerClipboardPath(path.native(), root_);
-                if (projectPath.wsl() && projectPath.sameAuthority(root_)) path = projectPath;
-                const auto index = openEditorDroppedFile(tabs_, path, destination);
-                focusedGroup_ = tabs_[index].group;
-                for (auto& tab : tabs_) if (tab.group == focusedGroup_) tab.displayed = false;
-                tabs_[index].displayed = true; activeTab_ = index; changed.insert(focusedGroup_);
-            }
-            layout();
-            for (const int target : changed) loadTab(false, target);
-            if (active_) SetFocus(selectedWindow());
-            recordEditorNavigation();
-            if (owner_ && owner_->changed) owner_->changed();
+        worker_->complete([this, paths = std::move(paths), folders = std::move(folders), group] {
+            if (!paths.empty()) openDroppedFiles(paths, group);
+            // Opening a project selects it, so open folders after the files.
+            if (owner_ && owner_->openFolder) for (const auto& folder : folders) owner_->openFolder(folder);
         });
     });
+}
+void ProjectRuntime::Impl::openDroppedFiles(const std::vector<ResourceId>& paths, int group) {
+    endTabDrag(); saveTab();
+    const int destination = dock_.pane(group) ? group : dock_.pane(focusedGroup_) ? focusedGroup_ : dock_.topGroup();
+    std::set<int> changed;
+    for (auto path : paths) {
+        // Open File Explorer's WSL UNC alias through the project's own
+        // connection: it reuses project tabs, and files outside the
+        // project folder in the same distribution save through WSL too.
+        const auto projectPath = explorerClipboardPath(path.native(), root_);
+        if (projectPath.wsl() && projectPath.sameAuthority(root_)) path = projectPath;
+        const auto index = openEditorDroppedFile(tabs_, path, destination);
+        focusedGroup_ = tabs_[index].group;
+        for (auto& tab : tabs_) if (tab.group == focusedGroup_) tab.displayed = false;
+        tabs_[index].displayed = true; activeTab_ = index; changed.insert(focusedGroup_);
+    }
+    layout();
+    for (const int target : changed) loadTab(false, target);
+    if (active_) SetFocus(selectedWindow());
+    recordEditorNavigation();
+    if (owner_ && owner_->changed) owner_->changed();
 }
 void ProjectRuntime::Impl::openFile(const ResourceId& path, bool diff, bool revealExplorer) {
     if (path.empty()) { status(L"This filename cannot be represented as UTF-8 and cannot be opened or renamed."); return; }

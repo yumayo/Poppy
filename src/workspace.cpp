@@ -15,6 +15,7 @@
 #include "update_title_button.h"
 #include "status_bar.h"
 #include "taskbar_badge.h"
+#include "file_drop.h"
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shlobj.h>
@@ -117,6 +118,7 @@ private:
     void showRecent();
     void remember(const ResourceId& path);
     void open(fs::path path, bool select = true);
+    void dropFolders(const std::vector<std::wstring>& files);
     void open(ResourceId path, bool select = true);
     void select(size_t index, bool attention = false);
     void navigate(bool forward);
@@ -173,6 +175,7 @@ private:
     fs::path installation_, runningRelease_;
     AiEventQueue events_{[this] { PostMessageW(window_, wmAiEvent, 0, 0); }};
     std::unique_ptr<Worker> storageWorker_;
+    FileDropTarget* folderDropTarget_ = nullptr;
     // This connection is created, used and destroyed on storageWorker_ only.
     std::unique_ptr<Storage> storage_;
     std::vector<OpenProject> projects_;
@@ -184,7 +187,7 @@ private:
     std::vector<fs::path> pendingProjects_;
     bool activationPending_ = false;
     size_t active_ = 0, tools_ = 0;
-    uint64_t nextId_ = 1;
+    uint64_t nextId_ = 1, nextDrop_ = 1;
     UINT dpi_ = 96;
     UINT_PTR aiAnimationTimer_ = 0;
     std::chrono::steady_clock::time_point aiFrameDue_{};
@@ -271,6 +274,10 @@ void Workspace::create(){
     tooltips_=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,window_,nullptr,instance_,nullptr);
     SendMessageW(tooltips_,TTM_SETMAXTIPWIDTH,0,700);
     storageWorker_=std::make_unique<Worker>(window_);
+    // Folders dropped on the project list (or the empty workspace) open as
+    // projects; a project's own window takes drops over its content.
+    auto* dropTarget=new FileDropTarget([](POINT,const std::vector<std::wstring>&){return true;},[]{},[this](const std::vector<std::wstring>& files){dropFolders(files);});
+    if(SUCCEEDED(RegisterDragDrop(window_,dropTarget)))folderDropTarget_=dropTarget;else dropTarget->Release();
     storageWorker_->submit(L"load-app",[this]{
         AppSession state;std::vector<std::string> history;std::string error;
         try{storage_=std::make_unique<Storage>(stateDirectory());state=storage_->loadApp();history=storage_->projectHistory();}catch(const std::exception& failure){error=failure.what();storage_.reset();}
@@ -365,6 +372,18 @@ void Workspace::chooseWindows(){
     DWORD options=0;dialog->GetOptions(&options);dialog->SetOptions(options|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST);dialog->SetTitle(L"Add project folder");
     if(SUCCEEDED(dialog->Show(window_))){IShellItem* item=nullptr;if(SUCCEEDED(dialog->GetResult(&item))){PWSTR path=nullptr;if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))){open(fs::path(path));CoTaskMemFree(path);}item->Release();}}
     dialog->Release();
+}
+void Workspace::dropFolders(const std::vector<std::wstring>& files){
+    // Checking Shell paths can touch a network share or start WSL; keep that off the UI thread.
+    storageWorker_->submit(L"drop-folders:"+std::to_wstring(nextDrop_++),[this,files]{
+        std::vector<fs::path> folders;
+        for(const auto& file:files){const auto attributes=GetFileAttributesW(file.c_str());if(attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY))folders.emplace_back(file);}
+        storageWorker_->complete([this,folders=std::move(folders)]{
+            if(closing_)return;
+            if(folders.empty()){statusBar_.message(L"Drop a folder here to open it as a project.");return;}
+            for(const auto& folder:folders)open(folder);
+        });
+    });
 }
 void Workspace::open(fs::path path,bool shouldSelect){
     if(closing_)return;
@@ -990,7 +1009,7 @@ case WM_SYSCOMMAND:
     }
     break;
 case WM_CLOSE:if(closing_)return 0;for(auto& project:projects_)if(!project.runtime->canClose())return 0;finishClose();return 0;
-case WM_DESTROY:singleInstance_->unpublish(window_);KillTimer(window_,1);KillTimer(window_,aiAnimationTimerId);errors_.destroy();finishStoppingProjects(nullptr);projects_.clear();if(storageWorker_){storageWorker_->submit(L"release-storage",[this]{storage_.reset();});storageWorker_->drain();storageWorker_->stop();}PostQuitMessage(0);return 0;
+case WM_DESTROY:singleInstance_->unpublish(window_);if(folderDropTarget_){RevokeDragDrop(window_);folderDropTarget_->Release();folderDropTarget_=nullptr;}KillTimer(window_,1);KillTimer(window_,aiAnimationTimerId);errors_.destroy();finishStoppingProjects(nullptr);projects_.clear();if(storageWorker_){storageWorker_->submit(L"release-storage",[this]{storage_.reset();});storageWorker_->drain();storageWorker_->stop();}PostQuitMessage(0);return 0;
 }return DefWindowProcW(window_,m,a,b);}
 }
 }
