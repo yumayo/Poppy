@@ -1,5 +1,13 @@
 {
   "hooks": {
+    "SessionStart": [{
+      "matcher": "^(startup|resume|clear)$",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 __POPPY_STATUS_SCRIPT__ none 2",
+        "timeout": 3
+      }]
+    }],
     "UserPromptSubmit": [{
       "hooks": [{
         "type": "command",

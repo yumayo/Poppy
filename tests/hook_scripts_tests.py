@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import pty
 import select
 import shlex
@@ -168,6 +169,20 @@ class HookDeliveryTests(unittest.TestCase):
 
     def test_claude_hooks_deliver_to_poppy(self):
         self.check_tool("claude")
+
+    def test_claude_session_start_reports_idle(self):
+        # `aicontainer claude` runs as a shell command; without a hook before the
+        # first prompt, the terminal tab would spin until the user submits one.
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            module("install-claude-hooks").install(target)
+            groups = json.loads((target / "settings.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+            matcher = re.compile(groups[0]["matcher"])
+            # A compaction can start mid-turn and must not end the running state.
+            self.assertEqual([source for source in ("startup", "resume", "clear", "compact") if matcher.search(source)],
+                             ["startup", "resume", "clear"])
+            self.invoke(groups[0]["hooks"][0]["command"], {"hook_event_name": "SessionStart", "source": "startup"})
+            self.assertEqual(self.requests.get(timeout=1), ("status", {"status": "none"}))
 
     def test_missing_socket_does_not_send(self):
         with mock.patch.dict(os.environ, {}, clear=True), \
