@@ -1379,6 +1379,8 @@ void Viewer::paint() {
                 }
                 auto line = diff_ ? diff_->line(source) : document_->line(logicalRow);
                 const size_t lineOffset = diff_ ? diff_->offset(source) : document_->lines[logicalRow];
+                // The line break follows the whole line, also when the drawn part is cut.
+                const size_t lineBreak = lineOffset + line.size();
                 if (!textOnly_) line = line.substr(0, std::min(line.size(), maxLineColumns * 4));
                 tokens.clear();
                 LexState state = diff_ ? source.state : document_->states[logicalRow];
@@ -1392,7 +1394,8 @@ void Viewer::paint() {
                 std::optional<TextMatch> highlight;
                 if (findBar_.visible()) highlight = search_.pattern().next(line, highlightCursor, line.size());
                 const int columnLimit = textOnly_ ? std::numeric_limits<int>::max() : static_cast<int>(maxLineColumns);
-                for (size_t p = wrapping() ? wrapped.begin : 0; p < end && col < firstColumn + columns && col < columnLimit;) {
+                size_t p = wrapping() ? wrapped.begin : 0;
+                for (; p < end && col < firstColumn + columns && col < columnLimit;) {
                     const size_t begin = p; char32_t c = decodeUtf8(line, p);
                     const int width = c == '\t' ? 4 - col % 4 : std::max(1, cellWidth(c));
                     while (token < tokens.size() && tokens[token].end <= begin) ++token;
@@ -1415,6 +1418,14 @@ void Viewer::paint() {
                         if (i > 0 && col < firstColumn) cells[x] = {U' ', foreground, bg, false};
                     }
                     col += width;
+                }
+                // A selected line break shows as one selected cell after the
+                // line's last character (an empty line's only cell), so a
+                // multi-line selection shows whether it copies the break.
+                if (selectedSide && columnRanges_.empty() && p == line.size() && end == line.size() && lineBreak == lineOffset + line.size() &&
+                    lineBreak >= selectionStart && lineBreak < selectionEnd && col < columnLimit) {
+                    const int x = col - firstColumn;
+                    if (x >= 0 && x < columns) cells[x] = {U' ', foreground, rgb(50, 70, 94), false};
                 }
                 RECT clip{textLeft, body, paneRight, r.bottom}; dc.cells(textLeft, y, cellWidth_, cellHeight_, cells, columns, clip);
                 if (selectedSide && !columnRanges_.empty()) {
