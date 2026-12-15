@@ -1659,6 +1659,7 @@ LRESULT Viewer::handle(UINT m, WPARAM a, LPARAM b) {
             stopSelection(); clearColumns(); caretPosition(); InvalidateRect(window_, nullptr, FALSE); return 0;
         }
         if (findKey(MSG{window_, m, a, b, 0, {0, 0}})) return 0;
+        if (a == VK_ESCAPE && !diff_ && escaped && escaped()) return 0;
         revealFind_ = false;
         if (edit_) {
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0, shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;

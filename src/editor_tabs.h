@@ -24,6 +24,10 @@ struct EditorTab {
     // A file comparison shows this file on the left and path on the right.
     ResourceId comparePath = {};
     bool searchRegex = false;
+    // Text or binary view chosen with Esc; nothing picks one from the content.
+    std::optional<bool> binaryView = std::nullopt;
+    // What the last load showed: a binary view, and whether Esc may switch it.
+    bool binaryShown = false, binaryToggle = false;
 };
 
 // History retains metadata only, including previews replaced by another file.

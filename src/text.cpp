@@ -92,10 +92,81 @@ Language languageFor(std::string ext) {
     const std::string list = "|.c|.cc|.cpp|.cxx|.h|.hpp|.cs|.js|.jsx|.ts|.tsx|.mjs|.rs|.go|.java|.kt|.swift|.css|.scss|";
     return list.find("|" + ext + "|") != std::string::npos ? Language::CLike : Language::Plain;
 }
+bool registeredTextExtension(std::string ext) {
+    if (ext.empty()) return false;
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (languageFor(ext) != Language::Plain) return true;
+    static constexpr std::string_view list = "|.txt|.text|.md|.markdown|.rst|.log|.csv|.tsv|.html|.htm|.xhtml|.xml|.svg|.xaml|.diff|.patch|"
+        ".bat|.cmd|.zsh|.fish|.lua|.rb|.pl|.sql|.r|.m|.mm|.vue|.svelte|.less|.sass|.gradle|.properties|.cfg|.conf|.env|.editorconfig|"
+        ".gitignore|.gitattributes|.gitmodules|.dockerignore|.csproj|.vcxproj|.props|.targets|.sln|.manifest|.rc|.def|.in|.am|.mk|.tex|.bib|";
+    return list.find("|" + ext + "|") != std::string_view::npos;
+}
+bool looksBinary(std::string_view bytes) {
+    if (bytes.size() >= 2 && ((static_cast<uint8_t>(bytes[0]) == 0xff && static_cast<uint8_t>(bytes[1]) == 0xfe) ||
+        (static_cast<uint8_t>(bytes[0]) == 0xfe && static_cast<uint8_t>(bytes[1]) == 0xff))) return false;
+    if (bytes.find('\0') != std::string_view::npos) return true;
+    const auto sample = bytes.substr(0, 64 * 1024);
+    const bool final = sample.size() == bytes.size();
+    size_t suspicious = 0, scanned = 0;
+    for (size_t p = 0; p < sample.size();) {
+        const size_t start = p;
+        const char32_t c = decodeUtf8(sample, p, final);
+        if (p == start) break;
+        scanned = p;
+        if ((c == 0xfffd && p - start == 1) || (c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v' && c != 0x1b) || c == 0x7f) ++suspicious;
+    }
+    return suspicious * 10 > scanned;
+}
+bool lossyText(std::string_view bytes, std::string& out, std::string& error) {
+    out.clear(); out.reserve(std::min(bytes.size(), maxFileBytes));
+    for (size_t p = 0; p < bytes.size();) {
+        const size_t start = p;
+        const char32_t c = decodeUtf8(bytes, p);
+        if (!c || (c == 0xfffd && p - start == 1)) appendUtf8(out, 0xfffd);
+        else out.append(bytes, start, p - start);
+        if (out.size() > maxFileBytes) { out.clear(); error = "Decoded text exceeds the 16 MiB preview limit."; return false; }
+    }
+    return true;
+}
+std::string hexDump(std::string_view bytes, uint64_t base, uint64_t fileBytes) {
+    constexpr char digits[] = "0123456789ABCDEF";
+    const size_t shown = std::min(bytes.size(), maxHexDumpBytes);
+    const uint64_t last = base + (shown ? shown - 1 : 0);
+    int width = 8;
+    while (width < 16 && (last >> (4 * width))) ++width;
+    std::string out; out.reserve((shown / 16 + 2) * static_cast<size_t>(width + 70));
+    for (size_t row = 0; row < shown; row += 16) {
+        if (row) out += '\n';
+        const uint64_t offset = base + row;
+        for (int i = width - 1; i >= 0; --i) out += digits[(offset >> (4 * i)) & 15];
+        out += "  ";
+        const size_t count = std::min<size_t>(16, shown - row);
+        for (size_t i = 0; i < 16; ++i) {
+            if (i == 8) out += ' ';
+            if (i < count) { const auto byte = static_cast<uint8_t>(bytes[row + i]); out += digits[byte >> 4]; out += digits[byte & 15]; out += ' '; }
+            else out += "   ";
+        }
+        out += ' ';
+        for (size_t i = 0; i < count; ++i) { const auto byte = static_cast<uint8_t>(bytes[row + i]); out += byte >= 0x20 && byte < 0x7f ? static_cast<char>(byte) : '.'; }
+    }
+    if (base || shown < bytes.size() || base + shown < fileBytes) {
+        if (!out.empty()) out += '\n';
+        out += "... Showing bytes " + std::to_string(base) + "-" + std::to_string(shown ? last : base) + " of " + std::to_string(fileBytes) + ".";
+    }
+    return out;
+}
 void lexLine(std::string_view s, Language lang, LexState& state, std::vector<Token>* tokens) {
     if (tokens) tokens->clear();
     if (lang == Language::Plain) return;
     auto emit = [&](size_t a, size_t b, Style style) { if (tokens && b > a) tokens->push_back({a, b, style}); };
+    if (lang == Language::Hex) {
+        // Offset, hex bytes, ASCII. The ASCII column starts 52 cells after the offset.
+        if (s.empty() || !std::isxdigit(static_cast<unsigned char>(s[0]))) { emit(0, s.size(), Style::Comment); return; }
+        const size_t width = std::min(s.find(' '), s.size());
+        emit(0, width, Style::Number);
+        if (s.size() > width + 52) emit(width + 52, s.size(), Style::String);
+        return;
+    }
     if (lang == Language::Diff) {
         if (!s.empty()) emit(0, s.size(), s[0] == '+' ? Style::String : s[0] == '-' ? Style::Removed : s[0] == '@' ? Style::Keyword : Style::Text);
         return;

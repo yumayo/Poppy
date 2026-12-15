@@ -2,9 +2,11 @@
 #include "terminal_model.h"
 #include "terminal_display.h"
 #include "text.h"
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 using namespace poppy;
 namespace {
@@ -21,7 +23,33 @@ std::string line(const TerminalModel& terminal, int y, size_t scroll) {
     while (!result.empty() && result.back() == ' ') result.pop_back();
     return result;
 }
+std::string& error_unused() { static std::string error; return error; }
+void binaryTests() {
+    check(registeredTextExtension(".cpp") && registeredTextExtension(".TXT") && registeredTextExtension(".csv"), "text extensions registered");
+    check(!registeredTextExtension("") && !registeredTextExtension(".bin") && !registeredTextExtension(".dat"), "unknown extensions unregistered");
+    check(!looksBinary("") && !looksBinary("hello\r\n\tworld\n") && !looksBinary("世界\x1b[31m"), "text is not binary");
+    check(looksBinary(std::string("ab\0cd", 5)), "NUL is binary");
+    check(looksBinary("\x01\x02\x03" "abcdefg"), "control bytes are binary");
+    check(!looksBinary(std::string("\xff\xfe" "a\0", 4)), "UTF-16 BOM left to decodeText");
+    check(!looksBinary("caf\xe9 au lait, cr\xe8me br\xfbl\xe9" "e and a long tail of plain words"), "a few invalid bytes are text");
+    // A sample cut inside a UTF-8 sequence is not counted as invalid.
+    check(!looksBinary(std::string(64 * 1024 - 1, 'a') + "\xe3\x81\x82"), "sample boundary is not binary");
+    std::string text;
+    check(lossyText(std::string("a\0\xff\xe3\x81\x82", 6), text, error_unused()) && text == "a\xef\xbf\xbd\xef\xbf\xbd\xe3\x81\x82", "lossy text replaces NUL and invalid bytes");
+    check(hexDump("", 0, 0).empty(), "empty dump");
+    const auto row = hexDump(std::string("Hello, World!\n\0\x01" "AB", 18), 0, 18);
+    check(row == "00000000  48 65 6C 6C 6F 2C 20 57  6F 72 6C 64 21 0A 00 01  Hello, World!...\n00000010  41 42                                             AB", "hex rows");
+    std::vector<Token> tokens; LexState state = LexState::Normal;
+    const auto first = row.substr(0, row.find('\n'));
+    lexLine(first, Language::Hex, state, &tokens);
+    check(tokens.size() == 2 && tokens[0].begin == 0 && tokens[0].end == 8 && tokens[1].begin == 60 && tokens[1].end == first.size(), "hex row tokens");
+    const auto partial = hexDump("xy", 0x100000000ull, 0x200000000ull);
+    check(partial.substr(0, 11) == "100000000  " && partial.find("\n... Showing bytes 4294967296-4294967297 of 8589934592.") != std::string::npos, "partial dump offset and note");
+    const auto capped = hexDump(std::string(maxHexDumpBytes + 16, 'a'), 0, maxHexDumpBytes + 16);
+    check(std::count(capped.begin(), capped.end(), '\n') == static_cast<std::ptrdiff_t>(maxHexDumpBytes / 16), "dump capped");
+}
 void textTests() {
+    binaryTests();
     std::string decoded, encoding, error;
     check(decodeText("\xef\xbb\xbfhello\r\n世界", decoded, encoding, error), "UTF-8 BOM accepted");
     check(decoded == "hello\r\n世界" && encoding == "UTF-8", "UTF-8 BOM removed");

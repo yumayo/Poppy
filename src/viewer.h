@@ -59,6 +59,8 @@ public:
     bool video() const { return html_.active() && !document_; }
     std::shared_ptr<EditBuffer> buffer() const { return edit_; }
     std::function<void()> changed, save, focused, diffLayoutChanged, statusChanged;
+    // Esc that nothing in the viewer used. Returns true when it was handled.
+    std::function<bool()> escaped;
     std::function<void()> tailRequested;
     std::function<void(uint64_t)> fileWindowRequested;
     std::wstring textStatus() const;

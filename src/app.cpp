@@ -88,7 +88,12 @@ std::unordered_set<std::string> ignoredNames(ProjectProvider& provider, const Re
         return result.output;
     });
 }
-struct FileResult { std::shared_ptr<EditBuffer> buffer; std::shared_ptr<Document> document; std::wstring error; std::shared_ptr<const ImagePreview> image; };
+// A read-only document has no buffer: a binary view, or binary content shown
+// as text. toggle means Esc switches the tab between text and binary views.
+struct FileResult { std::shared_ptr<EditBuffer> buffer; std::shared_ptr<Document> document; std::wstring error; std::shared_ptr<const ImagePreview> image; bool binary = false, readOnly = false, toggle = false; };
+// Strict reports binary content as an error. Auto shows binary content, and
+// unregistered files that look binary, in the binary view.
+enum class BinaryView { Strict, Auto, Text, Binary };
 using Tab = EditorTab;
 std::wstring tabKey(const Tab& tab) {
     if (!tab.terminalId.empty()) return L"terminal:" + wide(tab.terminalId);
@@ -185,7 +190,7 @@ COLORREF stateColor(wchar_t state) {
     return state == L'U' || state == L'D' ? RGB(231,112,118) : state == L'?' || state == L'A' ? accent : RGB(224,192,128);
 }
 
-std::shared_ptr<FileResult> readDocument(ProjectProvider& provider, const ResourceId& path, FileReadMode mode = FileReadMode::Full, uint64_t offset = 0) {
+std::shared_ptr<FileResult> readDocument(ProjectProvider& provider, const ResourceId& path, FileReadMode mode = FileReadMode::Full, uint64_t offset = 0, BinaryView view = BinaryView::Strict) {
     auto result = std::make_shared<FileResult>();
     // A video is played from its file and never read as text.
     if (isVideoExtension(path.extension().native())) { result->error = L"Video files can only be played, not shown as text."; return result; }
@@ -197,7 +202,38 @@ std::shared_ptr<FileResult> readDocument(ProjectProvider& provider, const Resour
         return result;
     }
     auto bytes = std::move(file.bytes); auto buffer = std::make_shared<EditBuffer>(); auto document = std::shared_ptr<Document>(buffer, &buffer->document); std::string error;
-    if (!decodeText(bytes, document->text, document->encoding, error)) { result->error = wide(error); return result; }
+    if (view == BinaryView::Strict) {
+        if (!decodeText(bytes, document->text, document->encoding, error)) { result->error = wide(error); return result; }
+    } else {
+        std::string_view raw = bytes;
+        const bool registered = registeredTextExtension(utf8(path.extension().native()));
+        bool hex = view == BinaryView::Binary || (view == BinaryView::Auto && !registered && looksBinary(raw)), lossy = false;
+        if (!hex && !decodeText(bytes, document->text, document->encoding, error)) {
+            if (view != BinaryView::Text) hex = true;
+            else lossy = true;
+        }
+        result->toggle = !registered || hex || lossy;
+        if (hex || lossy) {
+            // Neither view can be saved back to the file's bytes, so both are read only.
+            uint64_t base = 0;
+            if (file.tail) {
+                // A large file is shown from its first window, which starts at
+                // byte 0, after a UTF-8 BOM at 3, or for UTF-16 at 2 behind a
+                // decoding BOM that is also the file's own first two bytes.
+                file = provider.readFile(path, FileReadMode::Window, 0);
+                if (!file.error.empty()) { result->error = file.error; return result; }
+                bytes = std::move(file.bytes); raw = bytes;
+                base = file.offset == 2 ? 0 : file.offset;
+            }
+            auto shown = std::make_shared<Document>();
+            if (hex) { shown->text = hexDump(raw, base, file.tail ? file.fileBytes : raw.size()); shown->language = Language::Hex; }
+            else if (!lossyText(raw, shown->text, error)) { result->error = wide(error); return result; }
+            if (static_cast<size_t>(std::count(shown->text.begin(), shown->text.end(), '\n')) >= maxLines) { result->error = L"This file exceeds the 1,000,000-line preview limit."; return result; }
+            shown->encoding = "Binary"; shown->fileBytes = file.tail ? file.fileBytes : raw.size();
+            indexDocument(*shown);
+            result->binary = hex; result->readOnly = true; result->document = std::move(shown); return result;
+        }
+    }
     if (static_cast<size_t>(std::count(document->text.begin(), document->text.end(), '\n')) >= maxLines) { result->error = L"This file exceeds the 1,000,000-line preview limit."; return result; }
     document->language = path.filename() == L"CMakeLists.txt" ? Language::Config : languageFor(utf8(path.extension().native()));
     if (file.tail) {
@@ -428,6 +464,8 @@ private:
     void saveTab();
     std::shared_ptr<EditBuffer> shareBuffer(const ResourceId& path, std::shared_ptr<EditBuffer> loaded = {});
     bool saveFile(size_t index, bool wait = false);
+    // Esc in a file that can be shown as text or binary reloads it in the other view.
+    bool toggleBinaryView(int group);
     bool saveWindow(const std::shared_ptr<EditBuffer>& buffer, const ResourceId& path, bool wait);
     // Drops a large file's line count, e.g. after saving moved its lines.
     void recountFileLines(const ResourceId& path, uint64_t fileBytes);
@@ -913,6 +951,7 @@ void ProjectRuntime::Impl::ensureGroup(int target) {
             updateTabs(false); if (owner_ && owner_->changed) owner_->changed();
         };
         view.save = [this, group] { saveFile(groupTab(group)); };
+        view.escaped = [this, group] { return toggleBinaryView(group); };
         view.tailRequested = [this, group] { loadTab(true, group); };
         view.fileWindowRequested = [this, group](uint64_t offset) { loadFileWindow(group, offset); };
         view.diffLayoutChanged = [this, group] {
@@ -3235,10 +3274,22 @@ std::shared_ptr<EditBuffer> ProjectRuntime::Impl::shareBuffer(const ResourceId& 
         for (auto& view : viewers_) if (view.buffer() == buffer) view.refreshBuffer(true);
     }
     // Never drop a window's unsaved edits for the shared buffer.
-    if (buffer) for (auto& tab : tabs_) if (tab.path == path && tab.comparePath.empty() && !tab.allChanges && (tab.diffKind == GitDiffKind::Automatic || tab.diffKind == GitDiffKind::Changes) &&
+    if (buffer) for (auto& tab : tabs_) if (tab.path == path && !tab.binaryShown && tab.comparePath.empty() && !tab.allChanges && (tab.diffKind == GitDiffKind::Automatic || tab.diffKind == GitDiffKind::Changes) &&
         !(tab.buffer && tab.buffer->window && (tab.buffer->dirty() || tab.buffer->saving))) tab.buffer = buffer;
     keepModifiedEditorTabs(tabs_);
     return buffer;
+}
+bool ProjectRuntime::Impl::toggleBinaryView(int group) {
+    const size_t index = groupTab(group);
+    if (index >= tabs_.size()) return false;
+    auto& tab = tabs_[index];
+    if (!tab.terminalId.empty() || tab.diff || !tab.comparePath.empty() || tab.diffKind == GitDiffKind::Commit || tab.diffKind == GitDiffKind::Compare || !tab.binaryToggle) return false;
+    if (tab.buffer && (tab.buffer->dirty() || tab.buffer->saving)) { status(L"Save or undo your changes before switching to the binary view."); return true; }
+    saveTab();
+    auto& target = tabs_[index];
+    target.binaryView = !target.binaryShown; target.fileView = {}; target.buffer.reset(); target.searchTarget.reset();
+    loadTab(false, group, false);
+    return true;
 }
 bool ProjectRuntime::Impl::saveFile(size_t index, bool wait) {
     if (gitDiscardPending_ || gitStashPending_ || gitCommitPending_) {
@@ -3765,13 +3816,22 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
         // followed it, reads the end, also once the file outgrows the limit.
         const uint64_t offset = preserve ? (viewers_[group].followsTail() ? UINT64_MAX : 0) :
             state.file ? (state.file->end ? UINT64_MAX : state.file->top) : 0;
-        worker_->submit(L"file:" + std::to_wstring(group), [this, group, path, serial, generation, preserve, state, mode, offset, provider = fileProvider(path)] {
-            auto result = readDocument(*provider, path, mode, offset);
+        const auto binaryView = !tab.binaryView ? BinaryView::Auto : *tab.binaryView ? BinaryView::Binary : BinaryView::Text;
+        worker_->submit(L"file:" + std::to_wstring(group), [this, group, path, serial, generation, preserve, state, mode, offset, binaryView, provider = fileProvider(path)] {
+            auto result = readDocument(*provider, path, mode, offset, binaryView);
             worker_->complete([this, group, result, path, serial, generation, preserve, state] {
                 if (generation != generation_ || serial != serial_[group]) return;
                 if (viewers_[group].buffer() && (viewers_[group].buffer()->dirty() || viewers_[group].buffer()->saving)) return;
                 if (preserve && viewers_[group].tailPaused()) return;
-                if (result->image) {
+                if (result->document) { auto& shown = tabs_[groupTab(group)]; shown.binaryShown = result->binary; shown.binaryToggle = result->toggle; }
+                if (result->document && result->readOnly) {
+                    // Another pane's unsaved edits of this file stay in that pane.
+                    auto& tab = tabs_[groupTab(group)];
+                    tab.buffer.reset(); tab.searchTarget.reset();
+                    viewers_[group].show(result->document, path, preserve, false); if (!preserve) viewers_[group].restore(state);
+                    status(result->binary ? L"Binary view · " + formatByteSize(result->document->fileBytes) + L"  ·  READ ONLY  ·  Esc: text" :
+                        L"Binary file shown as text  ·  READ ONLY  ·  Esc: binary");
+                } else if (result->image) {
                     tabs_[groupTab(group)].buffer.reset();
                     viewers_[group].showImage(result->image, path);
                     status(std::to_wstring(result->image->width) + L" × " + std::to_wstring(result->image->height) + L" px  ·  READ ONLY  ·  F6: diff");
@@ -3793,7 +3853,7 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
                     const auto buffer = shareBuffer(path, result->buffer);
                     viewers_[group].edit(buffer, path, preserve); if (!preserve) viewers_[group].restore(state);
                     refreshEditorGit(group);
-                    status(std::to_wstring(result->document->lines.size()) + L" lines  ·  Ctrl+S: save  ·  F6: diff");
+                    status(std::to_wstring(result->document->lines.size()) + L" lines  ·  Ctrl+S: save  ·  F6: diff" + (result->toggle ? L"  ·  Esc: binary" : L""));
                     applyContentResult(groupTab(group));
                 } else if (preserve && viewers_[group].tailPreview()) {
                     status(L"Large file reload failed: " + result->error);
