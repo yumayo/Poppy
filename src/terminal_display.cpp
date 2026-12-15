@@ -131,6 +131,37 @@ std::string TerminalDisplay::linkAt(int column, int y) const {
     }
     return terminalLinkAt(text, position);
 }
+std::vector<std::vector<std::pair<int, int>>> TerminalDisplay::linkCells() const {
+    std::vector<std::vector<std::pair<int, int>>> result(static_cast<size_t>(rows()));
+    std::u32string text;
+    std::vector<std::pair<int, int>> positions; // row and column of each character
+    for (int first = 0; first < rows();) {
+        int last = first;
+        while (last + 1 < rows() && wrapped_[last]) ++last;
+        // Match linkAt: a partially visible logical line is not clickable.
+        if (!(first == 0 && continuesAbove_) && !wrapped_[last]) {
+            text.clear(); positions.clear();
+            for (int rowIndex = first; rowIndex <= last; ++rowIndex) {
+                const int length = wrapped_[rowIndex] ? wrapped_[rowIndex] : columns_;
+                for (int x = 0; x < length; ++x) {
+                    text += row(rowIndex)[x].continuation ? U' ' : row(rowIndex)[x].ch;
+                    positions.emplace_back(rowIndex, x);
+                }
+            }
+            for (const auto& link : terminalLinks(text)) {
+                for (size_t i = link.begin; i < link.end;) {
+                    const auto [y, begin] = positions[i];
+                    size_t next = i;
+                    while (next < link.end && positions[next].first == y) ++next;
+                    result[static_cast<size_t>(y)].emplace_back(begin, positions[next - 1].second + 1);
+                    i = next;
+                }
+            }
+        }
+        first = last + 1;
+    }
+    return result;
+}
 std::pair<int, int> TerminalDisplay::selectionRange(int anchor, int caret) const {
     if (anchor < 0 || caret < 0 || !columns_) return {0, 0};
     const int limit = columns_ * rows();

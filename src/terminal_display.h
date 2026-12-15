@@ -25,6 +25,8 @@ public:
     int cursorY() const { return cursorY_; }
     bool cursorVisible() const { return cursorVisible_ && !scroll_; }
     std::string linkAt(int column, int row) const;
+    // Clickable URL cells for each visible row as half-open column ranges.
+    std::vector<std::vector<std::pair<int, int>>> linkCells() const;
     // Locate composition text that the shell has echoed immediately before the
     // cursor. Glyphs use viewport cells; nothing is returned until every glyph
     // matches, so a pending or reformatted echo is never decorated.

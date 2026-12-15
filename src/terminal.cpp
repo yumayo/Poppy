@@ -458,9 +458,28 @@ void Terminal::paint() {
             const int sy = 4 + y * cellHeight_;
             dc.cells(6, sy, cellWidth_, cellHeight_, visible, display_.columns(), clip);
         }
+        RECT visibleRect{};
+        // Underline exactly the cells linkAt opens, in the text color. Links
+        // are not clickable during composition, so they are not marked then.
+        if (!ime_.active() && view.cells.empty()) {
+            const auto links = display_.linkCells();
+            for (int y = 0; y < display_.rows(); ++y) {
+                const auto& line = display_.row(y);
+                const int bottom = 4 + (y + 1) * cellHeight_;
+                for (auto [begin, end] : links[static_cast<size_t>(y)]) {
+                    for (int x = begin; x < end;) {
+                        const auto fg = line[x].continuation && x > 0 ? line[x - 1].fg : line[x].fg;
+                        int next = x + 1;
+                        while (next < end && line[next].fg == fg) ++next;
+                        const RECT underline{6 + x * cellWidth_, bottom - 1, 6 + next * cellWidth_, bottom};
+                        if (IntersectRect(&visibleRect, &underline, &clip)) dc.fill(visibleRect, fg);
+                        x = next;
+                    }
+                }
+            }
+        }
         // Underline the echoed composition like editor preedit: the active
         // clause is thick and highlighted, the rest thin.
-        RECT visibleRect{};
         for (const auto& glyph : composition.glyphs) {
             const int left = 6 + glyph.column * cellWidth_, bottom = 4 + (glyph.row + 1) * cellHeight_;
             const RECT underline{left, bottom - (target(glyph) ? 2 : 1), left + glyph.width * cellWidth_, bottom};

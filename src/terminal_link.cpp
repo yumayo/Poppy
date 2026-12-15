@@ -99,10 +99,10 @@ bool scheme(std::u32string_view text, size_t start, std::u32string_view expected
     return true;
 }
 }
-std::string terminalLinkAt(std::u32string_view text, size_t position) {
-    if (position >= text.size()) return {};
+std::vector<TerminalLinkRange> terminalLinks(std::u32string_view text) {
+    std::vector<TerminalLinkRange> links;
     constexpr size_t maximum = 4096;
-    for (size_t start = 0; start <= position; ++start) {
+    for (size_t start = 0; start < text.size(); ++start) {
         if (start && embedded(text[start - 1])) continue;
         const size_t prefix = scheme(text, start, U"https://") ? 8 : scheme(text, start, U"http://") ? 7 : 0;
         if (!prefix) continue;
@@ -122,19 +122,25 @@ std::string terminalLinkAt(std::u32string_view text, size_t position) {
         // Do not turn an overlong URL into a different, truncated destination.
         if (end - start > maximum) {
             while (end < text.size() && urlCharacter(text[end])) ++end;
-            if (position < end) return {};
             start = end - 1; continue;
         }
         while (end > start + prefix && std::u32string_view(U".,;!?").find(text[end - 1]) != text.npos) --end;
         const auto candidate = text.substr(start, end - start);
         const auto hostEnd = candidate.find_first_of(U"/?#", prefix);
-        if (position >= start && position < end && authority(candidate.substr(prefix, hostEnd == candidate.npos ? candidate.size() - prefix : hostEnd - prefix))) {
-            std::string result; result.reserve(candidate.size());
-            for (auto c : candidate) result += static_cast<char>(c);
-            return result;
-        }
-        if (end > position) return {};
-        start = std::max(start, end ? end - 1 : end);
+        if (authority(candidate.substr(prefix, hostEnd == candidate.npos ? candidate.size() - prefix : hostEnd - prefix)))
+            links.push_back({start, end});
+        // A rejected candidate is not searched again for an embedded scheme.
+        start = end - 1;
+    }
+    return links;
+}
+std::string terminalLinkAt(std::u32string_view text, size_t position) {
+    for (const auto& link : terminalLinks(text)) {
+        if (position < link.begin) break;
+        if (position >= link.end) continue;
+        std::string result; result.reserve(link.end - link.begin);
+        for (auto c : text.substr(link.begin, link.end - link.begin)) result += static_cast<char>(c);
+        return result;
     }
     return {};
 }
