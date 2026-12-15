@@ -1,5 +1,6 @@
 #include "scrollbars.h"
 #include "quick_open.h"
+#include "search_pane.h"
 #include "viewer.h"
 #include "file_drop.h"
 #include "terminal.h"
@@ -4080,6 +4081,46 @@ void quickOpenStability() {
     check(opened == files.root / L"compare.txt" && command.empty(), "Switching to file search retained command results");
     palette.close();
 }
+void searchResultWheelScrolling() {
+    const auto instance = GetModuleHandleW(nullptr);
+    int changes = 0; // Outlives the pane's changed callback.
+    SearchPane pane; // Outlives its window, whose WM_DESTROY calls back into it.
+    const HWND parent = CreateWindowExW(0, L"STATIC", L"Search wheel test", WS_POPUP | WS_CLIPCHILDREN,
+        0, 0, 360, 480, nullptr, nullptr, instance, nullptr);
+    check(parent != nullptr, "Could not create the search wheel test window");
+    struct WindowOwner { HWND value; ~WindowOwner() { DestroyWindow(value); } } owner{parent};
+    pane.create(parent, instance); pane.setDpi(96);
+    const HWND window = pane.window();
+    check(MoveWindow(window, 0, 0, 360, 480, FALSE) != FALSE, "Could not size the search pane");
+    pane.changed = [&] { ++changes; };
+    SavedSearch state; state.query = "needle"; state.status = "500 matches";
+    for (int i = 0; i < 500; ++i) { ContentMatch match; match.relative = "file" + std::to_string(i) + ".txt"; match.line = 1; match.column = 1; match.snippet = "needle"; state.matches.push_back(match); }
+    pane.restore(state);
+    const auto wheel = [&](int delta) { SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(static_cast<short>(delta))), 0); };
+    const auto top = [&] { return pane.snapshot().top; };
+    wheel(-WHEEL_DELTA);
+    const int notch = top();
+    check(notch > 0, "A full wheel notch did not scroll the search results");
+    // Precision touchpads send small deltas; they must add up to a notch.
+    for (int i = 0; i < 8; ++i) wheel(-WHEEL_DELTA / 8);
+    check(top() == notch * 2, "Small wheel deltas were dropped instead of scrolling the search results");
+    wheel(-WHEEL_DELTA / 2);
+    check(top() == notch * 2, "Half a wheel notch scrolled the search results");
+    wheel(-WHEEL_DELTA / 2);
+    check(top() == notch * 3, "Two half wheel notches did not scroll the search results");
+    for (int i = 0; i < 12; ++i) wheel(WHEEL_DELTA / 4);
+    check(top() == 0, "Small upward wheel deltas did not scroll the search results back");
+    // Wheel input at an end leaves the session unchanged.
+    changes = 0;
+    for (int i = 0; i < 5; ++i) wheel(WHEEL_DELTA);
+    SendMessageW(window, WM_VSCROLL, SB_LINEUP, 0);
+    check(changes == 0 && top() == 0, "Scrolling past the top of the search results marked the session changed");
+    SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
+    const int bottom = top();
+    check(bottom > 0 && changes == 1, "Moving to the end of the search results did not scroll once");
+    for (int i = 0; i < 5; ++i) wheel(-WHEEL_DELTA);
+    check(top() == bottom && changes == 1, "Scrolling past the end of the search results marked the session changed");
+}
 }
 int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--terminal-ime-fixture") return terminalImeFixture(argv[2]);
@@ -4097,7 +4138,7 @@ int main(int argc, char** argv) {
             editorBottomPadding(); editorTailFollowing(); largeFileTailPreview(); largeFileByteScrolling(); largeCsvTable(); largeCsvEditing();
             csvTables(); csvDiffTables(); csvInCellEditing(); htmlPreviewSwitching();
             terminalAsyncStartup(); terminalProcessShutdown(); terminalImeOutput();
-            statusBarLimits(); treeMultipleSelection(); commitMessagePopup(); inlineTreeInput(); inlineTreeCreation(); gitCommitInput(); cellPositions(); colorsAndClipping(); imagePreviews(); fractionalMarkers(); smoothIcons(); windowTargets(); editableDiff(); editorCaret(); delayedLoadingMessages(); imeCellRendering(); imeTerminalInsertion(); imeUiRendering(); imePositions(); editorWordSelection(); editorColumnSelection(); editorWordMovement(); editorWordDeletion(); editorLineShortcuts(); editorWrapping(); diffWrapping(); documentFind(); horizontalWheelScrolling(); continuousViewerScrolling(); selectionAutoScrolling(); terminalGitBashSocketEnvironment(); terminalSelectionAutoScrolling(); themedScrollbars(); quickOpenStability(); countBadge();
+            statusBarLimits(); treeMultipleSelection(); commitMessagePopup(); inlineTreeInput(); inlineTreeCreation(); gitCommitInput(); cellPositions(); colorsAndClipping(); imagePreviews(); fractionalMarkers(); smoothIcons(); windowTargets(); editableDiff(); editorCaret(); delayedLoadingMessages(); imeCellRendering(); imeTerminalInsertion(); imeUiRendering(); imePositions(); editorWordSelection(); editorColumnSelection(); editorWordMovement(); editorWordDeletion(); editorLineShortcuts(); editorWrapping(); diffWrapping(); documentFind(); horizontalWheelScrolling(); continuousViewerScrolling(); selectionAutoScrolling(); terminalGitBashSocketEnvironment(); terminalSelectionAutoScrolling(); themedScrollbars(); quickOpenStability(); searchResultWheelScrolling(); countBadge();
             std::cout << "Direct2D rendering tests passed\n";
         }
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; result = 1; }

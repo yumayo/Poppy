@@ -71,7 +71,7 @@ void SearchPane::restore(const SavedSearch& state) {
     cancel(); input_.restore(wide(state.query), state.matchCase, state.regex); respectIgnore_ = state.respectIgnore;
     options_ = {}; options_.query = state.query; options_.matchCase = state.matchCase; options_.respectIgnore = state.respectIgnore; options_.regex = state.regex;
     matches_ = state.matches; selected_ = std::min(state.selected, matches_.empty() ? size_t{0} : matches_.size() - 1);
-    top_ = state.top; status(wide(state.status)); layout();
+    top_ = state.top; wheel_ = 0; status(wide(state.status)); layout();
 }
 void SearchPane::cancel() {
     KillTimer(window_, debounce); KillTimer(window_, overlayTimer);
@@ -86,7 +86,7 @@ void SearchPane::stop(ShutdownProgress* progress) {
     if (worker_) { if (progress) progress->wait([this] { worker_->stop(); }); else worker_->stop(); }
 }
 void SearchPane::refresh() {
-    cancel(); matches_.clear(); selected_ = 0; top_ = 0; layout();
+    cancel(); matches_.clear(); selected_ = 0; top_ = 0; wheel_ = 0; layout();
     options_ = {}; options_.query = utf8(input_.query()); options_.matchCase = input_.matchCase(); options_.respectIgnore = respectIgnore_; options_.regex = input_.regex();
     if (changed) changed();
     if (!active_ || input_.query().empty()) { status(L"Type to search this project."); return; }
@@ -166,6 +166,15 @@ void SearchPane::layout() {
     if (input_.window()) input_.layout(0, Scrollbars::contentRect(window_).right, px(64));
     InvalidateRect(window_, nullptr, FALSE);
 }
+void SearchPane::scroll(int top) {
+    // Only a real position change repaints and marks the session dirty, so
+    // wheel input at either end does not keep invalidating the workspace.
+    const int count = static_cast<int>(matches_.size());
+    top = std::clamp(top, 0, std::max(0, count - page()));
+    if (top == top_) return;
+    top_ = top; layout();
+    if (changed) changed();
+}
 void SearchPane::move(int delta) {
     if (matches_.empty()) return;
     selected_ = static_cast<size_t>(std::clamp<int>(static_cast<int>(selected_) + delta, 0, static_cast<int>(matches_.size()) - 1));
@@ -217,12 +226,25 @@ LRESULT SearchPane::handle(UINT message, WPARAM a, LPARAM b) {
         if (y >= body()) { SetFocus(window_); const size_t index = static_cast<size_t>(top_ + (y - body()) / px(48)); if (index < matches_.size()) { selected_ = index; if (changed) changed(); accept(); } }
         return 0;
     }
-    case WM_MOUSEWHEEL: top_ -= GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA * 3; layout(); if (changed) changed(); return 0;
+    case WM_MOUSEWHEEL: {
+        // Precision touchpads and free-spinning wheels send deltas below
+        // WHEEL_DELTA. Keep the remainder so every small step adds up instead
+        // of being truncated to zero, which made the list stick.
+        UINT lines = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        wheel_ += GET_WHEEL_DELTA_WPARAM(a);
+        const int steps = wheel_ / WHEEL_DELTA; wheel_ %= WHEEL_DELTA;
+        // The line count is a user setting; 0 disables wheel scrolling as in
+        // Windows, and the 64-bit clamp keeps huge values from overflowing.
+        const long long amount = lines == WHEEL_PAGESCROLL ? page() : std::min<long long>(lines, static_cast<long long>(matches_.size()) + 1);
+        if (steps && amount) scroll(static_cast<int>(std::clamp<long long>(top_ - steps * amount, 0, static_cast<long long>(matches_.size()))));
+        return 0;
+    }
     case WM_VSCROLL: {
         SCROLLINFO info{sizeof(info), SIF_ALL, 0, 0, 0, 0, 0}; GetScrollInfo(window_, SB_VERT, &info);
-        switch (LOWORD(a)) { case SB_LINEUP: --top_; break; case SB_LINEDOWN: ++top_; break; case SB_PAGEUP: top_ -= page(); break; case SB_PAGEDOWN: top_ += page(); break;
-        case SB_THUMBTRACK: case SB_THUMBPOSITION: top_ = scrollbars_.trackPosition(SB_VERT, info.nTrackPos); break; case SB_TOP: top_ = 0; break; case SB_BOTTOM: top_ = static_cast<int>(matches_.size()); break; default: return 0; }
-        layout(); if (changed) changed(); return 0;
+        int top = top_;
+        switch (LOWORD(a)) { case SB_LINEUP: --top; break; case SB_LINEDOWN: ++top; break; case SB_PAGEUP: top -= page(); break; case SB_PAGEDOWN: top += page(); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: top = scrollbars_.trackPosition(SB_VERT, info.nTrackPos); break; case SB_TOP: top = 0; break; case SB_BOTTOM: top = static_cast<int>(matches_.size()); break; default: return 0; }
+        scroll(top); return 0;
     }
     case WM_DESTROY: stop(); return 0;
     default: break;

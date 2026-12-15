@@ -38,6 +38,7 @@ private:
     void paint();
     void layout();
     void move(int delta);
+    void scroll(int top);
     void accept();
     int px(int value) const { return MulDiv(value, dpi_, 96); }
     int page() const;
@@ -58,7 +59,7 @@ private:
     std::unique_ptr<ContentScanner> overlayScanner_;
     size_t overlayIndex_ = 0, overlayOffset_ = 0, selected_ = 0;
     uint64_t overlayRevision_ = 0;
-    int top_ = 0;
+    int top_ = 0, wheel_ = 0;
     bool active_ = false, respectIgnore_ = true, overlayDone_ = true;
     bool searching_ = false;
     ContentSearchOptions options_;
