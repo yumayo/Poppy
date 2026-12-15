@@ -42,13 +42,16 @@ private:
     void accept();
     int px(int value) const { return MulDiv(value, dpi_, 96); }
     int page() const;
-    int body() const { return px(132); }
+    // Search input (0-64), extension filter (64-96), options (96-120), status, results.
+    int filterTop() const { return px(64); }
+    int optionsTop() const { return px(96); }
+    int body() const { return px(164); }
     void status(std::wstring text);
     std::wstring stoppedStatus() const;
     HWND window_ = nullptr;
     Renderer renderer_;
     Scrollbars scrollbars_;
-    FindBar input_;
+    FindBar input_, extensions_;
     UINT dpi_ = 96;
     ResourceId root_;
     std::shared_ptr<ProjectProvider> provider_;

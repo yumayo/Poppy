@@ -1,4 +1,5 @@
 #include "content_search.h"
+#include "resource.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -32,8 +33,49 @@ bool validContentQuery(std::string_view query) {
     }
     return units <= 512;
 }
+std::string parseContentExtensions(std::string_view text, std::vector<std::string>& extensions) {
+    extensions.clear();
+    const std::string invalid = "Enter file extensions like cpp, h.";
+    if (text.size() > contentExtensionBytes || !validUtf8(text)) return invalid;
+    for (size_t p = 0; p < text.size();) {
+        const auto end = text.find_first_of(", ;\t", p);
+        auto token = text.substr(p, end == text.npos ? text.npos : end - p);
+        p = end == text.npos ? text.size() : end + 1;
+        if (token.empty()) continue;
+        if (token.front() == '*') token.remove_prefix(1);
+        if (!token.empty() && token.front() == '.') token.remove_prefix(1);
+        if (token.empty() || token.back() == '.') return invalid;
+        std::string extension;
+        for (const char ch : token) {
+            if (static_cast<unsigned char>(ch) < 32 || ch == 127 || std::string_view("/\\*?[]\"<>|:").find(ch) != std::string_view::npos) return invalid;
+            extension += ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+        }
+        if (std::find(extensions.begin(), extensions.end(), extension) != extensions.end()) continue;
+        if (extensions.size() >= contentExtensionLimit) { extensions.clear(); return "Enter at most 64 file extensions."; }
+        extensions.push_back(std::move(extension));
+    }
+    return {};
+}
+bool contentExtensionMatch(const std::vector<std::string>& extensions, std::string_view relative) {
+    if (extensions.empty()) return true;
+    const auto slash = relative.find_last_of('/');
+    const auto name = slash == relative.npos ? relative : relative.substr(slash + 1);
+    for (const auto& extension : extensions) {
+        if (name.size() <= extension.size() || name[name.size() - extension.size() - 1] != '.') continue;
+        bool same = true;
+        for (size_t i = 0; i < extension.size() && same; ++i) {
+            char ch = name[name.size() - extension.size() + i];
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            same = ch == extension[i];
+        }
+        if (same) return true;
+    }
+    return false;
+}
 std::string contentQueryError(const ContentSearchOptions& options) {
     if (!validContentQuery(options.query)) return "Enter a single-line search string.";
+    std::vector<std::string> extensions;
+    if (auto error = parseContentExtensions(options.extensions, extensions); !error.empty()) return error;
     if (options.regex) return RegexPattern{}.assign(options.query, options.matchCase);
     return {};
 }
@@ -292,6 +334,7 @@ ContentSearchSummary searchContents(const fs::path& root, const ContentSearchOpt
     if (!validContentQuery(options.query)) { summary.error = "Enter a single-line UTF-8 search string (up to 512 UTF-16 units)."; return summary; }
     if (auto error = contentQueryError(options); !error.empty()) { summary.error = std::move(error); return summary; }
     if (!options.resultLimit || !options.resultBytes) { summary.limited = true; return summary; }
+    std::vector<std::string> extensions; parseContentExtensions(options.extensions, extensions);
     struct Task { fs::path path; std::string relative; };
     std::mutex mutex, delivery; std::condition_variable condition;
     std::deque<Task> queue;
@@ -396,7 +439,7 @@ ContentSearchSummary searchContents(const fs::path& root, const ContentSearchOpt
                 const bool isDirectory = entry.is_directory(error);
                 if (options.respectIgnore && ignored(rules, path, isDirectory)) continue;
                 if (isDirectory) { walk(entry.path(), path, depth + 1); continue; }
-                if (!entry.is_regular_file(error) || excluded.count(pathKey(path))) continue;
+                if (!contentExtensionMatch(extensions, path) || !entry.is_regular_file(error) || excluded.count(pathKey(path))) continue;
                 std::unique_lock<std::mutex> lock(mutex);
                 while (queue.size() >= 128 && !halt()) condition.wait_for(lock, std::chrono::milliseconds(20));
                 if (!halt()) { queue.push_back({entry.path(), path}); condition.notify_all(); }

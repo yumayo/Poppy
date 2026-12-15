@@ -430,6 +430,8 @@ public:
         const ContentPublish& publish, const std::function<bool()>& cancelled) override {
         struct Delivery { ContentPublish publish; std::atomic<bool> full{false}; size_t count = 0, bytes = 0; };
         auto delivery = std::make_shared<Delivery>(); delivery->publish = publish;
+        std::vector<std::string> extensions;
+        if (const auto error = parseContentExtensions(options.extensions, extensions); !error.empty()) throw std::runtime_error(error);
         auto message = contentSearchMessage(options); std::string exclusions;
         for (const auto& relative : options.excluded) {
             if (!validSearchRelative(relative) || exclusions.size() + relative.size() + 1 > 4 * 1024 * 1024) throw std::runtime_error("Invalid or oversized dirty-buffer exclusions");
@@ -439,10 +441,11 @@ public:
         try {
             const auto response = call("searchContent", root, std::move(message), &exclusions,
                 [cancelled, delivery] { return delivery->full.load() || (cancelled && cancelled()); }, 600000,
-                [delivery](const Message& entry) {
+                [delivery, extensions](const Message& entry) {
                     if (delivery->full) return;
                     auto match = contentMatchFromMessage(entry); delivery->bytes += contentMatchBytes(match);
                     if (++delivery->count > contentResultLimit || delivery->bytes > contentResultBytes) throw std::runtime_error("WSL search exceeded its result budget");
+                    if (!contentExtensionMatch(extensions, match.relative)) throw std::runtime_error("WSL search returned a file outside the extension filter");
                     if (delivery->publish && !delivery->publish({std::move(match)})) delivery->full = true;
                 });
             return contentSummaryFromMessage(response.metadata);

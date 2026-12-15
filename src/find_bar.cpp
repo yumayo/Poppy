@@ -28,7 +28,7 @@ void FindBar::show(const std::optional<std::wstring>& seed, bool focus) {
 }
 void FindBar::restore(std::wstring query, bool matchCase, bool regex) {
     ime_.cancel(window_); highSurrogate_ = 0;
-    query_ = std::move(query); matchCase_ = matchCase; regex_ = regex && compact_;
+    query_ = std::move(query); matchCase_ = matchCase && !filter_; regex_ = regex && compact_ && !filter_;
     anchor_ = 0; caret_ = query_.size(); line_.reset(); caretChanged();
 }
 void FindBar::close(bool restoreFocus) {
@@ -58,6 +58,7 @@ RECT FindBar::button(int index) const {
 }
 RECT FindBar::input() const {
     RECT rect{}; GetClientRect(window_, &rect);
+    if (filter_) return {px(8), px(4), std::max<LONG>(px(8), rect.right - px(8)), std::max<LONG>(px(4), rect.bottom - px(4))};
     return {px(8), px(4), std::max<LONG>(px(8), compact_ ? rect.right - px(8) : button(0).left - px(100)), compact_ ? px(30) : rect.bottom - px(4)};
 }
 size_t FindBar::previous(size_t position) const {
@@ -107,9 +108,9 @@ void FindBar::paint() {
     renderer_.fill(rect, panel);
     const auto box = input(); renderer_.fill(box, background); renderer_.outline(box, GetFocus() == window_ ? accent : border);
     if (query_.empty() && ime_.text().text.empty())
-        renderer_.label({box.left + px(6), box.top, box.right - px(4), box.bottom}, compact_ ? L"Search project" : L"Find in file", muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        renderer_.label({box.left + px(6), box.top, box.right - px(4), box.bottom}, filter_ ? placeholder_ : compact_ ? L"Search project" : L"Find in file", muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     line_.draw(renderer_, foreground, RGB(57, 75, 89), GetFocus() == window_);
-    renderer_.label({compact_ ? px(8) : box.right + px(4), compact_ ? px(32) : 0, button(0).left - px(4), rect.bottom}, status_, muted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    if (!filter_) renderer_.label({compact_ ? px(8) : box.right + px(4), compact_ ? px(32) : 0, button(0).left - px(4), rect.bottom}, status_, muted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     for (int i = 0; i < buttons(); ++i) {
         const auto area = button(i); const auto type = kind(i);
         if ((type == Button::MatchCase && matchCase_) || (type == Button::Regex && regex_)) renderer_.fill(area, RGB(50, 70, 94));
@@ -156,7 +157,7 @@ LRESULT FindBar::handle(UINT message, WPARAM a, LPARAM b) {
         case VK_F3: if (navigate) navigate(shift); return 0;
         case VK_UP: if (navigate) navigate(true); return 0;
         case VK_DOWN: if (navigate) navigate(false); return 0;
-        case VK_TAB: SetFocus(GetParent(window_)); return 0;
+        case VK_TAB: if (tabbed) tabbed(); else SetFocus(GetParent(window_)); return 0;
         case VK_BACK: if (anchor_ == caret_) anchor_ = ctrl ? 0 : previous(caret_); replace(L""); return 0;
         case VK_DELETE: if (anchor_ == caret_) anchor_ = ctrl ? query_.size() : next(caret_); replace(L""); return 0;
         case VK_HOME: caret_ = 0; break;

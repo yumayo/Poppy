@@ -114,6 +114,25 @@ void traversalAndIgnore() {
     check(all.matches > excluded.matches && all.matches < 20, "Disabling ignore rules entered metadata or followed links");
     check(!searchContents(fixture.root / "missing", options, {}).error.empty(), "Missing root did not report an error");
 }
+void extensions() {
+    std::vector<std::string> parsed;
+    check(parseContentExtensions(" *.CPP, .h;ts\tcpp  d.TS ,", parsed).empty() && parsed == std::vector<std::string>({"cpp", "h", "ts", "d.ts"}), "Extension filter parsing failed");
+    check(parseContentExtensions("", parsed).empty() && parsed.empty() && contentExtensionMatch(parsed, "any/file"), "An empty filter did not search every file");
+    for (const auto* invalid : {"*", ".", "*.", "a/b", "a\\b", "c*", "x?", "[ch]", "cpp.", "a:b", "\xff"}) check(!parseContentExtensions(invalid, parsed).empty() && parsed.empty(), "An invalid extension filter was accepted");
+    std::string many; for (int i = 0; i < 65; ++i) many += "e" + std::to_string(i) + ",";
+    check(!parseContentExtensions(many, parsed).empty() && !parseContentExtensions(std::string(contentExtensionBytes + 1, 'a'), parsed).empty(), "Unbounded extension filter was accepted");
+    parseContentExtensions("cpp, d.ts, gitignore", parsed);
+    check(contentExtensionMatch(parsed, "src/Main.CPP") && contentExtensionMatch(parsed, "types/x.d.ts") && contentExtensionMatch(parsed, ".gitignore"), "Extension filter missed a file");
+    check(!contentExtensionMatch(parsed, "cpp") && !contentExtensionMatch(parsed, "src.cpp/readme") && !contentExtensionMatch(parsed, "x.ts") && !contentExtensionMatch(parsed, "main.hpp") && !contentExtensionMatch(parsed, "mainxcpp"), "Extension filter matched another file");
+    Fixture fixture;
+    for (const auto* path : {"a.cpp", "nested/b.H", "c.txt", "nested/d.hpp", "e.cpp.bak", "f"}) fixture.file(path, "needle\n");
+    ContentSearchOptions options; options.query = "needle"; options.extensions = "cpp h";
+    std::set<std::string> paths;
+    const auto summary = searchContents(fixture.root, options, [&](std::vector<ContentMatch> batch) { for (const auto& match : batch) paths.insert(match.relative); return true; });
+    check(summary.error.empty() && summary.files == 2 && paths == std::set<std::string>({"a.cpp", "nested/b.H"}), "Extension filtered search read other files");
+    options.extensions = "c*";
+    check(!contentQueryError(options).empty() && !searchContents(fixture.root, options, {}).error.empty(), "An invalid extension filter searched files");
+}
 void limitsAndCancellation() {
     Fixture fixture; for (int i = 0; i < 40; ++i) fixture.file(std::to_string(i) + ".txt", "needle needle needle needle needle\n");
     ContentSearchOptions options; options.query = "needle"; options.resultLimit = 3;
@@ -135,10 +154,13 @@ void limitsAndCancellation() {
 }
 void protocol() {
     using namespace poppy::wsl;
-    ContentSearchOptions options; options.query = u8"日本🙂"; options.matchCase = true; options.respectIgnore = false; options.regex = true;
+    ContentSearchOptions options; options.query = u8"日本🙂"; options.matchCase = true; options.respectIgnore = false; options.regex = true; options.extensions = "cpp, d.ts";
     const std::string name = u8"資料/back\\slash\nfile.cpp"; std::string excluded = name; excluded += '\0';
     const auto decoded = contentSearchOptions(decodeMessage(encodeMessage(contentSearchMessage(options))), excluded);
-    check(decoded.query == options.query && decoded.matchCase && !decoded.respectIgnore && decoded.regex && decoded.excluded.size() == 1 && decoded.excluded[0] == name, "Search options changed on the wire");
+    check(decoded.query == options.query && decoded.matchCase && !decoded.respectIgnore && decoded.regex && decoded.extensions == options.extensions && decoded.excluded.size() == 1 && decoded.excluded[0] == name, "Search options changed on the wire");
+    auto badExtensions = contentSearchMessage(options); badExtensions["extensions"] = "../x";
+    bool rejectedExtensions = false; try { contentSearchOptions(badExtensions, {}); } catch (const std::exception&) { rejectedExtensions = true; }
+    check(rejectedExtensions, "An invalid extension filter was accepted from the wire");
     ContentMatch match; match.relative = name; match.snippet = u8"日本🙂"; match.begin = 9; match.end = 19; match.line = 2; match.column = 4;
     const auto restored = contentMatchFromMessage(decodeMessage(encodeMessage(contentMatchMessage(match))));
     check(restored.relative == name && restored.begin == 9 && restored.line == 2 && restored.column == 4 && restored.snippet == match.snippet, "WSL result changed offsets or POSIX filenames");
@@ -179,7 +201,7 @@ void workload() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--workload") workload();
-        else { decoding(); regex(); traversalAndIgnore(); limitsAndCancellation(); protocol(); }
+        else { decoding(); regex(); traversalAndIgnore(); extensions(); limitsAndCancellation(); protocol(); }
         std::cout << "Content search tests passed.\n"; return 0;
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

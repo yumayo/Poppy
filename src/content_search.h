@@ -14,6 +14,7 @@ struct ContentMatch {
 };
 struct ContentSearchOptions {
     std::string query;
+    std::string extensions; // "cpp, h" or "*.ts .tsx"; empty searches every file.
     bool matchCase = false, respectIgnore = true, regex = false;
     size_t resultLimit = contentResultLimit, resultBytes = contentResultBytes;
     unsigned workers = 2;
@@ -27,6 +28,13 @@ struct ContentSearchSummary {
 using ContentPublish = std::function<bool(std::vector<ContentMatch>)>;
 size_t contentMatchBytes(const ContentMatch& match);
 bool validContentQuery(std::string_view query);
+constexpr size_t contentExtensionBytes = 2048, contentExtensionLimit = 64;
+// Parses an extension filter into lowercase suffixes without the leading dot.
+// Empty when valid; otherwise a message for the user.
+std::string parseContentExtensions(std::string_view text, std::vector<std::string>& extensions);
+// Whether the file name in `relative` ends with ".<extension>" (ASCII case-insensitive).
+// An empty list matches every file.
+bool contentExtensionMatch(const std::vector<std::string>& extensions, std::string_view relative);
 // Empty when the options can be searched; otherwise a message for the user.
 std::string contentQueryError(const ContentSearchOptions& options);
 

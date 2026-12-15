@@ -10,6 +10,8 @@ public:
     void layout(int top, int width, int height);
     void show(const std::optional<std::wstring>& seed = {}, bool focus = true);
     void projectSearch() { compact_ = true; }
+    // A single-line text field without buttons or status, e.g. SEARCH's extension filter.
+    void filter(std::wstring placeholder) { filter_ = true; placeholder_ = std::move(placeholder); if (window_) SetWindowTextW(window_, placeholder_.c_str()); }
     void restore(std::wstring query, bool matchCase, bool regex = false);
     void close(bool restoreFocus = true);
     bool visible() const { return visible_; }
@@ -19,7 +21,7 @@ public:
     bool regex() const { return regex_; }
     void status(std::wstring text);
     std::function<void()> changed, closed, focused;
-    std::function<void()> accepted, escaped;
+    std::function<void()> accepted, escaped, tabbed;
     std::function<void(bool)> navigate;
 private:
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
@@ -33,7 +35,7 @@ private:
     size_t next(size_t position) const;
     RECT input() const;
     RECT button(int index) const;
-    int buttons() const { return compact_ ? 5 : 4; }
+    int buttons() const { return filter_ ? 0 : compact_ ? 5 : 4; }
     // Project search adds a regular expression toggle after "Aa".
     enum class Button { MatchCase, Regex, Previous, Next, Close };
     Button kind(int index) const;
@@ -43,9 +45,9 @@ private:
     InputLine line_;
     ImeComposition ime_;
     UINT dpi_ = 96;
-    std::wstring query_, status_;
+    std::wstring query_, status_, placeholder_;
     size_t caret_ = 0, anchor_ = 0;
     wchar_t highSurrogate_ = 0;
-    bool visible_ = false, matchCase_ = false, regex_ = false, compact_ = false;
+    bool visible_ = false, matchCase_ = false, regex_ = false, compact_ = false, filter_ = false;
 };
 }

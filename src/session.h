@@ -53,7 +53,7 @@ struct SavedTerminal {
     bool aiUnread = false;
 };
 struct SavedSearch {
-    std::string query, status = "Type to search this project.";
+    std::string query, extensions, status = "Type to search this project.";
     bool matchCase = false, respectIgnore = true, regex = false;
     size_t selected = 0;
     int top = 0;

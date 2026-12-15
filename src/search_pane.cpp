@@ -46,9 +46,16 @@ void SearchPane::create(HWND parent, HINSTANCE instance) {
     input_.navigate = [this](bool previous) { move(previous ? -1 : 1); };
     input_.accepted = [this] { accept(); };
     input_.escaped = [this] { cancel(); if (exit) exit(); };
+    input_.tabbed = [this] { extensions_.show({}, true); };
+    extensions_.create(window_, instance); extensions_.filter(L"Extensions (e.g. cpp, h)"); extensions_.show({}, false);
+    extensions_.changed = [this] { refresh(); };
+    extensions_.navigate = [this](bool previous) { move(previous ? -1 : 1); };
+    extensions_.accepted = [this] { accept(); };
+    extensions_.escaped = [this] { cancel(); if (exit) exit(); };
+    extensions_.tabbed = [this] { SetFocus(window_); };
     setDpi(GetDpiForWindow(parent));
 }
-void SearchPane::setDpi(UINT dpi) { dpi_ = dpi; renderer_.setDpi(dpi); input_.setDpi(dpi); layout(); }
+void SearchPane::setDpi(UINT dpi) { dpi_ = dpi; renderer_.setDpi(dpi); input_.setDpi(dpi); extensions_.setDpi(dpi); layout(); }
 void SearchPane::setContext(const ResourceId& root, std::shared_ptr<ProjectProvider> provider) {
     // WSL reconnects may resolve the root again. Results use relative paths
     // and remain a snapshot until the user requests another search.
@@ -67,11 +74,11 @@ void SearchPane::status(std::wstring text) {
 std::wstring SearchPane::stoppedStatus() const { return std::to_wstring(matches_.size()) + L" matches · Search stopped. Press F5 to refresh."; }
 SavedSearch SearchPane::snapshot() {
     drain();
-    return {utf8(input_.query()), utf8(searching_ ? stoppedStatus() : status_), input_.matchCase(), respectIgnore_, input_.regex(), selected_, top_, matches_};
+    return {utf8(input_.query()), utf8(extensions_.query()), utf8(searching_ ? stoppedStatus() : status_), input_.matchCase(), respectIgnore_, input_.regex(), selected_, top_, matches_};
 }
 void SearchPane::restore(const SavedSearch& state) {
-    cancel(); input_.restore(wide(state.query), state.matchCase, state.regex); respectIgnore_ = state.respectIgnore;
-    options_ = {}; options_.query = state.query; options_.matchCase = state.matchCase; options_.respectIgnore = state.respectIgnore; options_.regex = state.regex;
+    cancel(); input_.restore(wide(state.query), state.matchCase, state.regex); extensions_.restore(wide(state.extensions), false); respectIgnore_ = state.respectIgnore;
+    options_ = {}; options_.query = state.query; options_.extensions = state.extensions; options_.matchCase = state.matchCase; options_.respectIgnore = state.respectIgnore; options_.regex = state.regex;
     matches_ = state.matches; selected_ = std::min(state.selected, matches_.empty() ? size_t{0} : matches_.size() - 1);
     top_ = state.top; wheel_ = 0; status(wide(state.status)); layout();
 }
@@ -89,7 +96,7 @@ void SearchPane::stop(ShutdownProgress* progress) {
 }
 void SearchPane::refresh() {
     cancel(); matches_.clear(); selected_ = 0; top_ = 0; wheel_ = 0; layout();
-    options_ = {}; options_.query = utf8(input_.query()); options_.matchCase = input_.matchCase(); options_.respectIgnore = respectIgnore_; options_.regex = input_.regex();
+    options_ = {}; options_.query = utf8(input_.query()); options_.extensions = utf8(extensions_.query()); options_.matchCase = input_.matchCase(); options_.respectIgnore = respectIgnore_; options_.regex = input_.regex();
     if (changed) changed();
     if (!active_ || input_.query().empty()) { status(L"Type to search this project."); return; }
     searching_ = true;
@@ -102,6 +109,9 @@ void SearchPane::start() {
     if (const auto error = contentQueryError(options_); !error.empty()) { searching_ = false; status(wide(error)); return; }
     overlays_ = overlays ? overlays() : std::vector<SearchOverlay>{};
     for (const auto& overlay : overlays_) options_.excluded.push_back(overlay.relative);
+    // Unsaved buffers outside the filter stay excluded, like their files on disk.
+    std::vector<std::string> extensions; parseContentExtensions(options_.extensions, extensions);
+    overlays_.erase(std::remove_if(overlays_.begin(), overlays_.end(), [&](const SearchOverlay& overlay) { return !contentExtensionMatch(extensions, overlay.relative); }), overlays_.end());
     overlayIndex_ = overlayOffset_ = 0; overlaySummary_ = {}; overlayDone_ = overlays_.empty();
     job_ = std::make_shared<Job>(); job_->window = window_;
     const auto job = job_; const auto options = options_; const auto root = root_; const auto provider = provider_;
@@ -166,6 +176,7 @@ void SearchPane::layout() {
     const int count = static_cast<int>(matches_.size()); top_ = std::clamp(top_, 0, std::max(0, count - page()));
     SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS, 0, std::max(0, count - 1), static_cast<UINT>(page()), top_, 0}; SetScrollInfo(window_, SB_VERT, &info, FALSE);
     if (input_.window()) input_.layout(0, Scrollbars::contentRect(window_).right, px(64));
+    if (extensions_.window()) extensions_.layout(filterTop(), Scrollbars::contentRect(window_).right, optionsTop() - filterTop());
     InvalidateRect(window_, nullptr, FALSE);
 }
 void SearchPane::scroll(int top) {
@@ -189,9 +200,9 @@ void SearchPane::accept() { if (selected_ < matches_.size() && opened) opened(ma
 void SearchPane::paint() {
     Renderer::Paint paint(renderer_, window_); if (!paint) return;
     const auto r = Scrollbars::contentRect(window_); renderer_.fill(r, panel);
-    renderer_.label({px(8), px(64), std::min<LONG>(r.right, px(130)), px(88)}, respectIgnore_ ? L"☑ Ignore rules" : L"☐ Ignore rules", muted);
-    renderer_.label({px(136), px(64), r.right - px(8), px(88)}, L"Refresh (F5)", muted);
-    renderer_.label({px(8), px(88), r.right - px(8), body()}, status_, muted, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    renderer_.label({px(8), optionsTop(), std::min<LONG>(r.right, px(130)), optionsTop() + px(24)}, respectIgnore_ ? L"☑ Ignore rules" : L"☐ Ignore rules", muted);
+    renderer_.label({px(136), optionsTop(), r.right - px(8), optionsTop() + px(24)}, L"Refresh (F5)", muted);
+    renderer_.label({px(8), optionsTop() + px(24), r.right - px(8), body()}, status_, muted, DT_LEFT | DT_TOP | DT_WORDBREAK);
     for (int row = 0; row <= page(); ++row) {
         const size_t index = static_cast<size_t>(top_ + row); if (index >= matches_.size()) break;
         const int y = body() + row * px(48); const auto& match = matches_[index];
@@ -224,7 +235,7 @@ LRESULT SearchPane::handle(UINT message, WPARAM a, LPARAM b) {
         return 0;
     case WM_LBUTTONDOWN: {
         const int y = GET_Y_LPARAM(b);
-        if (y >= px(64) && y < px(88)) { if (GET_X_LPARAM(b) < px(130)) respectIgnore_ = !respectIgnore_; refresh(); return 0; }
+        if (y >= optionsTop() && y < optionsTop() + px(24)) { if (GET_X_LPARAM(b) < px(130)) respectIgnore_ = !respectIgnore_; refresh(); return 0; }
         if (y >= body()) { SetFocus(window_); const size_t index = static_cast<size_t>(top_ + (y - body()) / px(48)); if (index < matches_.size()) { selected_ = index; if (changed) changed(); accept(); } }
         return 0;
     }
