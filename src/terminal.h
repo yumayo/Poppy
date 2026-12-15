@@ -117,6 +117,7 @@ private:
     int requestedColumns_ = 80, requestedRows_ = 24;
     std::wstring error_;
     size_t scroll_ = 0;
+    int wheel_ = 0;
     bool selecting_ = false;
     POINT selectionPoint_{};
     POINT linkPoint_{};

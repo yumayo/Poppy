@@ -3,6 +3,7 @@
 #include "selection_scroll.h"
 #include "change_marks.h"
 #include "file_byte_scroll.h"
+#include "wheel_scroll.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -563,7 +564,7 @@ void Viewer::restoreTop(const State& state) {
 }
 void Viewer::restore(const State& state) {
     if (!document_) return;
-    stopSelection(); clearColumns();
+    stopSelection(); clearColumns(); wheel_ = 0;
     // File bytes name cells of a large file only. A file that has since
     // shrunk to an editable document opens at its start instead.
     if (state.file && !tailPreview()) { restore(State{}); return; }
@@ -1607,7 +1608,11 @@ LRESULT Viewer::handle(UINT m, WPARAM a, LPARAM b) {
         if (selecting_ && columnDragging_ == (m == WM_MBUTTONUP)) { extendSelection(GET_X_LPARAM(b), GET_Y_LPARAM(b)); stopSelection(); }
         return 0;
     case WM_CANCELMODE: case WM_CAPTURECHANGED: stopSelection(); return 0;
-    case WM_MOUSEWHEEL: scroll(-GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA * 3, 0); return 0;
+    case WM_MOUSEWHEEL:
+        if (const int notches = wheelNotches(wheel_, GET_WHEEL_DELTA_WPARAM(a))) {
+            if (const int rows = wheelRows(notches, visibleRows(), 1000000)) scroll(-rows, 0);
+        }
+        return 0;
     case WM_VSCROLL: case WM_HSCROLL: {
         const bool vertical = m == WM_VSCROLL; int& pos = vertical ? top_ : left_;
         SCROLLINFO info{sizeof(info), SIF_ALL, 0, 0, 0, 0, 0}; GetScrollInfo(window_, vertical ? SB_VERT : SB_HORZ, &info);

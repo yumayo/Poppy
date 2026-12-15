@@ -1,7 +1,9 @@
 #include "search_pane.h"
 #include "shutdown_progress.h"
 #include "content_search_protocol.h"
+#include "wheel_scroll.h"
 #include <algorithm>
+#include <climits>
 #include <chrono>
 
 namespace poppy {
@@ -227,16 +229,8 @@ LRESULT SearchPane::handle(UINT message, WPARAM a, LPARAM b) {
         return 0;
     }
     case WM_MOUSEWHEEL: {
-        // Precision touchpads and free-spinning wheels send deltas below
-        // WHEEL_DELTA. Keep the remainder so every small step adds up instead
-        // of being truncated to zero, which made the list stick.
-        UINT lines = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        wheel_ += GET_WHEEL_DELTA_WPARAM(a);
-        const int steps = wheel_ / WHEEL_DELTA; wheel_ %= WHEEL_DELTA;
-        // The line count is a user setting; 0 disables wheel scrolling as in
-        // Windows, and the 64-bit clamp keeps huge values from overflowing.
-        const long long amount = lines == WHEEL_PAGESCROLL ? page() : std::min<long long>(lines, static_cast<long long>(matches_.size()) + 1);
-        if (steps && amount) scroll(static_cast<int>(std::clamp<long long>(top_ - steps * amount, 0, static_cast<long long>(matches_.size()))));
+        const int count = static_cast<int>(std::min<size_t>(matches_.size(), INT_MAX - 1));
+        if (const int notches = wheelNotches(wheel_, GET_WHEEL_DELTA_WPARAM(a))) scroll(std::clamp(top_ - wheelRows(notches, page(), count + 1), 0, count));
         return 0;
     }
     case WM_VSCROLL: {

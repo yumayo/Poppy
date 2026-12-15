@@ -2,6 +2,7 @@
 #include "shutdown_progress.h"
 #include "terminal_profile.h"
 #include "selection_scroll.h"
+#include "wheel_scroll.h"
 #include <imm.h>
 #include <shellapi.h>
 #include <algorithm>
@@ -564,8 +565,9 @@ LRESULT Terminal::handle(UINT m, WPARAM a, LPARAM b) {
     case WM_CANCELMODE: case WM_CAPTURECHANGED: stopSelection(); return 0;
     case WM_RBUTTONUP: if (hasSelection()) copy(); else { if (!started_) start(); paste(); } return 0;
     case WM_MOUSEWHEEL: {
-        const int delta = GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA * 3;
-        scroll(static_cast<int>(scroll_) + delta);
+        const int history = static_cast<int>(model_.historySize());
+        if (const int notches = wheelNotches(wheel_, GET_WHEEL_DELTA_WPARAM(a)))
+            scroll(std::clamp(static_cast<int>(scroll_) + wheelRows(notches, model_.rows(), history + 1), 0, history));
         return 0;
     }
     case WM_VSCROLL: {

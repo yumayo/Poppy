@@ -200,7 +200,7 @@ private:
     Scrollbars scrollbars_;
     UINT dpi_ = 96;
     int cellWidth_ = 8, cellHeight_ = 20, header_ = 34, gutter_ = 66, baseGutter_ = 66;
-    int top_ = 0, left_ = 0;
+    int top_ = 0, left_ = 0, wheel_ = 0;
     EditorScrollRange scrollRange_;
     size_t anchor_ = 0, caret_ = 0;
     bool selecting_ = false, after_ = false, inlineView_ = true;

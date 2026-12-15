@@ -3559,6 +3559,18 @@ void continuousViewerScrolling() {
     viewer.restore({}); UpdateWindow(window);
     SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(MK_SHIFT, static_cast<WORD>(-WHEEL_DELTA / 2)), 0);
     check(viewer.state().left == 0 && viewer.state().top == 0, "A partial Shift+wheel tick moved the viewer");
+    {
+        // Precision touchpads send small deltas; they must add up to a notch.
+        UINT lines = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA / 2)), 0);
+        check(viewer.state().top == 0, "Half a wheel notch scrolled the viewer");
+        for (int i = 0; i < 2; ++i) SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA / 4)), 0);
+        const auto small = viewer.state().top;
+        viewer.restore({}); UpdateWindow(window);
+        SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA)), 0);
+        check(small == viewer.state().top && (small > 0 || !lines), "Small wheel deltas were dropped instead of scrolling the viewer");
+        viewer.restore({}); UpdateWindow(window);
+    }
     SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA)), 0);
     const auto top = viewer.state().top;
     const auto paints = observed.paints;
@@ -3839,6 +3851,19 @@ void terminalSelectionAutoScrolling() {
         MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
     }
     SetFocus(window);
+    {
+        // Precision touchpads send small deltas; they must add up to a notch.
+        UINT lines = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
+        const int live = GetScrollPos(window, SB_VERT);
+        SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA / 2), 0);
+        check(GetScrollPos(window, SB_VERT) == live, "Half a wheel notch scrolled the terminal");
+        for (int i = 0; i < 2; ++i) SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA / 4), 0);
+        const int small = GetScrollPos(window, SB_VERT);
+        SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
+        SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+        check(small == GetScrollPos(window, SB_VERT) && (small < live || !lines), "Small wheel deltas were dropped instead of scrolling the terminal");
+    }
     SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(6, 80));
     SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(6, -100));
