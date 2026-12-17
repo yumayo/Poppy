@@ -2,10 +2,9 @@
 #include <algorithm>
 
 namespace poppy {
-TabLayout layoutTabs(const std::vector<TabSize>& tabs, int width, int firstRowWidth, int lastRowWidth, int pagingWidth,
+TabLayout layoutTabs(const std::vector<TabSize>& tabs, int width, int lastRowWidth, int pagingWidth,
     size_t maxRows, size_t firstRow, size_t selected) {
     width = std::max(0, width);
-    firstRowWidth = std::clamp(firstRowWidth, 0, width);
     lastRowWidth = std::clamp(lastRowWidth, 0, width);
     pagingWidth = std::max(0, pagingWidth);
     maxRows = std::max<size_t>(1, maxRows);
@@ -16,11 +15,11 @@ TabLayout layoutTabs(const std::vector<TabSize>& tabs, int width, int firstRowWi
         size_t row = 0;
         int x = 0;
         const auto available = [&](bool lastTab) {
-            // Scrolled-out rows use the top row's capacity, so advancing one
-            // row always removes exactly the tabs that fitted at the top.
-            int space = row <= first ? firstRowWidth : width;
-            // Keep the final tab beside the modes, even if that requires it
-            // to wrap. This avoids an extra row containing only controls.
+            int space = width;
+            // Keep the final tab beside the controls, even if that requires
+            // it to wrap. This avoids an extra row containing only controls.
+            // On a single visible row, scrolled-out rows keep that row's
+            // capacity, so advancing removes exactly the tabs that fitted.
             if ((paging && ((maxRows == 1 && row <= first) || row == first + maxRows - 1)) || (lastTab && row >= first)) {
                 space = std::max(0, space - (width - lastRowWidth));
                 if (paging) space = std::max(0, space - pagingWidth);

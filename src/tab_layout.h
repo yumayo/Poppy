@@ -12,8 +12,11 @@ struct TabLayout {
     bool overflow() const { return starts.size() > rows; }
 };
 
-// Add controls occupy the first visible row; editor modes and paging occupy
-// the last visible row. Their reserved widths add up on a single-row strip.
-TabLayout layoutTabs(const std::vector<TabSize>& tabs, int width, int firstRowWidth, int lastRowWidth, int pagingWidth,
+// Every control shown beside the tabs (terminal add buttons, editor modes,
+// paging) sits on the last visible row, to the right of its tabs. Only that
+// row reserves space, so adding or removing a control never rewraps the rows
+// above it. lastRowWidth is the width left after all those controls except
+// paging.
+TabLayout layoutTabs(const std::vector<TabSize>& tabs, int width, int lastRowWidth, int pagingWidth,
     size_t maxRows, size_t firstRow = 0, size_t selected = static_cast<size_t>(-1));
 }

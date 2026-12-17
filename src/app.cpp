@@ -1098,11 +1098,6 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
         const bool terminal = selected < tabs_.size() && !tabs_[selected].terminalId.empty();
         const int addWidth = terminal ? std::min(MulDiv(58, dpi_, 96), std::max(0, edge - start)) : 0;
         const int toolsWidth = std::min(MulDiv(modeWidth, dpi_, 96), std::max(0, edge - start - addWidth) / 2);
-        if (addWidth) {
-            const int dropdown = std::min(MulDiv(24, dpi_, 96), addWidth);
-            pane.add = {edge - addWidth, area.top, edge - dropdown, std::min(area.bottom, area.top + rowHeight)};
-            pane.dropdown = {edge - dropdown, area.top, edge, pane.add.bottom};
-        }
         std::vector<TabSize> sizes;
         for (const auto i : pane.indices) {
             const auto& tab = tabs_[i];
@@ -1114,7 +1109,7 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
             sizes.push_back({titleWidth + badgeWidth + MulDiv(tab.terminalId.empty() ? 52 : 78, dpi_, 96), tab.pinned});
         }
         const auto found = std::find(pane.indices.begin(), pane.indices.end(), selected);
-        const auto layout = layoutTabs(sizes, edge - start, edge - start - addWidth, edge - start - toolsWidth, MulDiv(56, dpi_, 96), maxRows,
+        const auto layout = layoutTabs(sizes, edge - start, edge - start - addWidth - toolsWidth, MulDiv(56, dpi_, 96), maxRows,
             pane.firstRow, revealTab ? static_cast<size_t>(found - pane.indices.begin()) : sizes.size());
         pane.starts = layout.starts; pane.rows = layout.rows; pane.firstRow = layout.firstRow;
         for (size_t j = 0; j < pane.indices.size(); ++j) {
@@ -1124,11 +1119,15 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
         }
         pane.tabs.bottom = std::min(area.bottom, area.top + static_cast<int>(std::max<size_t>(1, pane.rows)) * rowHeight);
         pane.body = {start, pane.tabs.bottom, edge, area.bottom};
-        if (toolsWidth) {
-            const int top = area.top + static_cast<int>(std::max<size_t>(1, pane.rows) - 1) * rowHeight;
-            const int right = edge - (top == area.top ? addWidth : 0);
-            pane.tools = {right - toolsWidth, top, right, pane.tabs.bottom};
+        // Controls beside the tabs always share the last visible row (see
+        // layoutTabs); a control on another row would rewrap the tabs above.
+        const int lastRowTop = area.top + static_cast<int>(std::max<size_t>(1, pane.rows) - 1) * rowHeight;
+        if (addWidth) {
+            const int dropdown = std::min(MulDiv(24, dpi_, 96), addWidth);
+            pane.add = {edge - addWidth, lastRowTop, edge - dropdown, pane.tabs.bottom};
+            pane.dropdown = {edge - dropdown, lastRowTop, edge, pane.tabs.bottom};
         }
+        if (toolsWidth) pane.tools = {edge - addWidth - toolsWidth, lastRowTop, edge - addWidth, pane.tabs.bottom};
         if (pane.overflow()) {
             const int top = pane.tabs.top + static_cast<int>(pane.rows - 1) * rowHeight;
             const LONG right = pane.tabRight(top);
