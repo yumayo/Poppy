@@ -340,6 +340,30 @@ void titleDiffFiles(DiffDocument& document) {
     document.rows = std::move(rows); document.inlineOrder = std::move(order);
 }
 
+namespace {
+// Remove rows, keeping the patch, source positions and the remaining order.
+// A file whose heading is removed leaves the file list.
+void keepDiffRows(DiffDocument& document, const std::vector<bool>& keep) {
+    const auto omitted = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> positions(document.rows.size(), omitted);
+    size_t count = 0;
+    for (size_t i = 0; i < document.rows.size(); ++i) if (keep[i]) {
+        positions[i] = static_cast<uint32_t>(count);
+        document.rows[count++] = document.rows[i];
+    }
+    document.rows.resize(count);
+    count = 0;
+    for (const auto entry : document.inlineOrder) if (positions[entry / 2] != omitted)
+        document.inlineOrder[count++] = positions[entry / 2] * 2 + entry % 2;
+    document.inlineOrder.resize(count);
+    count = 0;
+    for (const auto& file : document.files) if (positions[file.row] != omitted) {
+        auto& kept = document.files[count++]; kept = file; kept.row = positions[file.row];
+    }
+    document.files.resize(count);
+    updateDiffColumns(document);
+}
+}
 void limitDiffContext(DiffDocument& document, size_t context) {
     std::vector<bool> keep(document.rows.size());
     size_t remaining = 0;
@@ -357,20 +381,47 @@ void limitDiffContext(DiffDocument& document, size_t context) {
         else if (row.changed) remaining = context;
         else if (remaining) { keep[i - 1] = true; --remaining; }
     }
-    const auto omitted = std::numeric_limits<uint32_t>::max();
-    std::vector<uint32_t> positions(document.rows.size(), omitted);
+    keepDiffRows(document, keep);
+}
+void filterDiffSide(DiffDocument& document, DiffSide side) {
+    if (side == DiffSide::Both) return;
+    const bool after = side == DiffSide::After;
+    // Inline entries of the hidden side go first, while rows still pair both sides.
     size_t count = 0;
-    for (size_t i = 0; i < document.rows.size(); ++i) if (keep[i]) {
-        positions[i] = static_cast<uint32_t>(count);
-        document.rows[count++] = document.rows[i];
+    for (const auto entry : document.inlineOrder) {
+        const auto& row = document.rows[entry / 2];
+        if (!row.changed || row.heading || (entry % 2 != 0) == after) document.inlineOrder[count++] = entry;
     }
-    document.rows.resize(count);
-    count = 0;
-    for (const auto entry : document.inlineOrder) if (positions[entry / 2] != omitted)
-        document.inlineOrder[count++] = positions[entry / 2] * 2 + entry % 2;
     document.inlineOrder.resize(count);
-    for (auto& file : document.files) file.row = positions[file.row];
-    updateDiffColumns(document);
+    std::vector<bool> keep(document.rows.size());
+    for (size_t i = 0; i < document.rows.size(); ++i) {
+        auto& row = document.rows[i];
+        if (row.changed && !row.heading) (after ? row.before : row.after) = {};
+        keep[i] = row.heading || !row.changed || (after ? row.after.number : row.before.number);
+    }
+    keepDiffRows(document, keep);
+}
+void selectDiffFile(DiffDocument& document, size_t file) {
+    if (file >= document.files.size()) return;
+    const size_t begin = document.files[file].row, end = file + 1 < document.files.size() ? document.files[file + 1].row : document.rows.size();
+    std::vector<bool> keep(document.rows.size());
+    for (size_t i = begin; i < end; ++i) keep[i] = true;
+    keepDiffRows(document, keep);
+}
+size_t inlinePatchRow(const DiffDocument& document, size_t index) {
+    const auto entry = document.inlineOrder[index];
+    const auto& row = document.rows[entry / 2];
+    if (row.heading) return row.heading - 1;
+    return (entry % 2 || !row.before.number ? row.after : row.before).row;
+}
+size_t inlineRowAtPatch(const DiffDocument& document, size_t patchRow) {
+    // Inline order follows patch order, so the first later line is found by bisection.
+    size_t low = 0, high = document.inlineOrder.size();
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        if (inlinePatchRow(document, middle) < patchRow) low = middle + 1; else high = middle;
+    }
+    return low;
 }
 
 std::optional<size_t> DiffDocument::workingOffset(size_t offset) const {

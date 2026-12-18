@@ -19,6 +19,22 @@
 
 namespace poppy {
 class FileDropTarget;
+// How a Git diff or comparison is shown. One file at a time applies to diffs
+// of several files (All Changes). Without the full file, unchanged lines are
+// limited to the context around changes. Single-file diffs, which can be
+// edited, and diffs of several files keep their own full-file choice.
+// A one-sided view is always shown Inline.
+struct DiffViewOptions {
+    bool oneFile = false, fullFile = true, fullFiles = false, moreContext = false;
+    DiffSide side = DiffSide::Both;
+    static constexpr size_t context = 3, moreContextLines = 10;
+    bool full(bool files) const { return files ? fullFiles : fullFile; }
+    void setFull(bool files, bool value) { (files ? fullFiles : fullFile) = value; }
+    bool operator==(const DiffViewOptions& other) const {
+        return oneFile == other.oneFile && fullFile == other.fullFile && fullFiles == other.fullFiles && moreContext == other.moreContext && side == other.side;
+    }
+    bool operator!=(const DiffViewOptions& other) const { return !(*this == other); }
+};
 class Viewer {
 public:
     using State = ViewState;
@@ -70,7 +86,15 @@ public:
     void refreshBuffer(bool externalUpdate = false);
     void toggleDiffLayout();
     void setDiffLayout(bool inlineView);
-    bool diffInline() const { return inlineView_; }
+    // The chosen layout. A one-sided diff is shown Inline whatever it is.
+    bool diffInline() const { return inlineChoice_; }
+    bool diffForcedInline() const { return diffOptions_.side != DiffSide::Both; }
+    void setDiffOptions(const DiffViewOptions& options);
+    const DiffViewOptions& diffOptions() const { return diffOptions_; }
+    // Files of the shown multi-file diff, and the one shown one at a time.
+    size_t diffFileCount() const { return diffSource_ ? diffSource_->files.size() : 0; }
+    size_t diffFileIndex() const { return diffFile_; }
+    void showDiffFile(size_t index);
     void setWordWrap(bool enabled);
     bool wordWrap() const { return wordWrap_; }
     void message(const std::wstring& text, const ResourceId& path = {});
@@ -171,6 +195,14 @@ private:
     RECT inputRect() const;
     void htmlLayout();
     int visibleRows() const;
+    // Shows source through the diff options, replacing diff_ and document_.
+    void presentDiff(std::shared_ptr<const DiffDocument> source);
+    // Shows the source again after an option changed, keeping the top line.
+    void reshowDiff();
+    void updateDiffLayout();
+    // A caret on a working line the options omit moves to the nearest shown
+    // working line, in the direction it moved first. Patch offsets.
+    size_t shownCaret(size_t offset, bool forward) const;
     bool splitDiff() const { return diff_ && !inlineView_; }
     bool wrapping() const { return document_ && wordWrap_; }
     size_t diffRow(size_t visualRow) const { return wrapping() ? diffLayout_.row(visualRow).row : visualRow; }
@@ -205,7 +237,8 @@ private:
     int top_ = 0, left_ = 0, wheel_ = 0;
     EditorScrollRange scrollRange_;
     size_t anchor_ = 0, caret_ = 0;
-    bool selecting_ = false, after_ = false, inlineView_ = true;
+    // inlineView_ is the layout shown; inlineChoice_ the one chosen.
+    bool selecting_ = false, after_ = false, inlineView_ = true, inlineChoice_ = true;
     bool columnDragging_ = false, columnCaretAtEnd_ = true;
     size_t columnStartRow_ = 0, columnActive_ = 0;
     int columnStart_ = 0;
@@ -238,7 +271,10 @@ private:
     std::shared_ptr<const ImagePreview> image_;
     std::shared_ptr<EditBuffer> edit_;
     wchar_t highSurrogate_ = 0;
-    std::shared_ptr<const DiffDocument> diff_;
+    // diff_ is diffSource_ as the diff options show it.
+    std::shared_ptr<const DiffDocument> diff_, diffSource_;
+    DiffViewOptions diffOptions_;
+    size_t diffFile_ = 0;
     std::shared_ptr<const Document> diffBefore_;
     std::shared_ptr<const Document> gitBefore_;
     std::vector<bool> gitChangedLines_;

@@ -48,6 +48,13 @@ constexpr UINT_PTR tabDragTimerId = 2;
 constexpr size_t maxEntries = 10000, maxTreeNodes = 50000, maxLines = 1000000;
 constexpr int explorerCommand = 2, gitCommand = 3, searchCommand = 7, contextCommand = 8;
 constexpr UINT gitViewTreeCommand = 0x5301, gitViewListCommand = 0x5302;
+// Diff side choices, in DiffSide order.
+constexpr UINT diffSideCommand = 0x5311;
+// Controls of a Git diff or comparison tab, shown left of its modes.
+enum class DiffControl { OneFile, PreviousFile, FileNumber, NextFile, FullFile, Context, Side };
+const wchar_t* diffSideLabel(DiffSide side) {
+    return side == DiffSide::Before ? L"変更前のみ" : side == DiffSide::After ? L"変更後のみ" : L"両方表示";
+}
 enum class Sidebar { Explorer, Git, Search, Context };
 // CONTEXT shows this project-root folder as its own Explorer.
 constexpr wchar_t contextFolderName[] = L".context";
@@ -117,13 +124,14 @@ std::wstring tabTitle(const Tab& tab) {
 }
 struct TabDrop { size_t position; RECT marker; int group = 0; DockSide side = DockSide::Center; bool inStrip = false; };
 struct EditorGroup {
-    RECT tabs{}, body{}, tools{}, add{}, dropdown{}, paging{};
+    RECT tabs{}, body{}, tools{}, add{}, dropdown{}, paging{}, diffTools{};
+    std::vector<std::pair<DiffControl, RECT>> diffControls;
     std::vector<size_t> indices, starts;
     size_t firstRow = 0, rows = 0;
     bool overflow() const { return starts.size() > rows; }
     LONG tabRight(LONG y) const {
         LONG right = tabs.right;
-        for (const auto& rect : {tools, add, dropdown, paging})
+        for (const auto& rect : {diffTools, tools, add, dropdown, paging})
             if (y >= rect.top && y < rect.bottom && rect.right > rect.left) right = std::min(right, rect.left);
         return right;
     }
@@ -493,6 +501,11 @@ private:
     int editorModeCount(int group) const { return csvDiffTab(group) ? 3 : 2; }
     RECT editorModeButton(int group, int mode) const;
     bool selectEditorMode(POINT point);
+    // Diff options are shared by every editor group while the app runs.
+    DiffViewOptions diffOptions_;
+    void setDiffOptions(const DiffViewOptions& options);
+    bool selectDiffControl(POINT point);
+    int diffControlsWidth(int group, std::vector<std::pair<DiffControl, int>>& controls) const;
     size_t tabAt(POINT point) const;
     std::optional<TabDrop> tabDropAt(POINT point) const;
     void updateTabDrag(POINT point);
@@ -943,6 +956,7 @@ void ProjectRuntime::Impl::ensureGroup(int target) {
         auto& view = viewers_[group]; view.create(window_, instance_); view.setDpi(dpi_);
         view.setFileDropTarget(fileDropTarget_);
         if (group) view.setDiffLayout(viewers_[0].diffInline());
+        view.setDiffOptions(diffOptions_);
         SetWindowLongPtrW(view.window(), GWL_STYLE, GetWindowLongPtrW(view.window(), GWL_STYLE) | WS_CLIPSIBLINGS);
         view.changed = [this, group] {
             saveTab();
@@ -1082,7 +1096,7 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
     const int rowHeight = MulDiv(34, dpi_, 96);
     tabRects_.assign(tabs_.size(), RECT{});
     for (auto& pane : editorGroups_) {
-        pane.tabs = {}; pane.body = {}; pane.tools = {}; pane.add = {}; pane.dropdown = {}; pane.paging = {};
+        pane.tabs = {}; pane.body = {}; pane.tools = {}; pane.add = {}; pane.dropdown = {}; pane.paging = {}; pane.diffTools = {}; pane.diffControls.clear();
         pane.indices.clear(); pane.starts.clear(); pane.rows = 0;
     }
     for (const auto& placement : dockGeometry_.panes) {
@@ -1098,6 +1112,11 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
         const bool terminal = selected < tabs_.size() && !tabs_[selected].terminalId.empty();
         const int addWidth = terminal ? std::min(MulDiv(58, dpi_, 96), std::max(0, edge - start)) : 0;
         const int toolsWidth = std::min(MulDiv(modeWidth, dpi_, 96), std::max(0, edge - start - addWidth) / 2);
+        // Diff options join the modes on the last row, or are left out where
+        // they would leave too little room for a tab.
+        std::vector<std::pair<DiffControl, int>> diffControls;
+        int diffWidth = diffControlsWidth(group, diffControls);
+        if (diffWidth > edge - start - addWidth - toolsWidth - MulDiv(160, dpi_, 96)) { diffWidth = 0; diffControls.clear(); }
         std::vector<TabSize> sizes;
         for (const auto i : pane.indices) {
             const auto& tab = tabs_[i];
@@ -1109,7 +1128,7 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
             sizes.push_back({titleWidth + badgeWidth + MulDiv(tab.terminalId.empty() ? 52 : 78, dpi_, 96), tab.pinned});
         }
         const auto found = std::find(pane.indices.begin(), pane.indices.end(), selected);
-        const auto layout = layoutTabs(sizes, edge - start, edge - start - addWidth - toolsWidth, MulDiv(56, dpi_, 96), maxRows,
+        const auto layout = layoutTabs(sizes, edge - start, edge - start - addWidth - toolsWidth - diffWidth, MulDiv(56, dpi_, 96), maxRows,
             pane.firstRow, revealTab ? static_cast<size_t>(found - pane.indices.begin()) : sizes.size());
         pane.starts = layout.starts; pane.rows = layout.rows; pane.firstRow = layout.firstRow;
         for (size_t j = 0; j < pane.indices.size(); ++j) {
@@ -1128,6 +1147,14 @@ void ProjectRuntime::Impl::layout(bool revealTab) {
             pane.dropdown = {edge - dropdown, lastRowTop, edge, pane.tabs.bottom};
         }
         if (toolsWidth) pane.tools = {edge - addWidth - toolsWidth, lastRowTop, edge - addWidth, pane.tabs.bottom};
+        if (diffWidth) {
+            int left = edge - addWidth - toolsWidth - diffWidth;
+            pane.diffTools = {left, lastRowTop, left + diffWidth, pane.tabs.bottom};
+            for (const auto& control : diffControls) {
+                pane.diffControls.push_back({control.first, RECT{left, lastRowTop, left + control.second, pane.tabs.bottom}});
+                left += control.second;
+            }
+        }
         if (pane.overflow()) {
             const int top = pane.tabs.top + static_cast<int>(pane.rows - 1) * rowHeight;
             const LONG right = pane.tabRight(top);
@@ -1271,8 +1298,48 @@ void ProjectRuntime::Impl::paint() {
             dc.label(pane.dropdown, L"⌄", muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             const bool html = htmlTab(group);
             const bool csv = csvTab(group);
+            // A one-sided diff is shown Inline whichever layout was chosen.
             const int selectedMode = html ? viewers_[group].htmlPreview() : csv ? viewers_[group].csvTable() :
-                viewers_[group].csvDiffTable() ? 2 : viewers_[group].diffInline();
+                viewers_[group].csvDiffTable() ? 2 : viewers_[group].diffInline() || viewers_[group].diffForcedInline();
+            const bool table = viewers_[group].csvDiffTable();
+            const auto shown = groupTab(group);
+            const bool fullFile = diffOptions_.full(shown < tabs_.size() && tabs_[shown].allChanges);
+            for (const auto& [control, rect] : pane.diffControls) {
+                const bool enabled = !table && (control != DiffControl::Context || !fullFile);
+                const auto color = enabled ? foreground : muted;
+                const int middle = (rect.top + rect.bottom) / 2;
+                if (control == DiffControl::OneFile || control == DiffControl::FullFile) {
+                    const bool checked = control == DiffControl::OneFile ? diffOptions_.oneFile : fullFile;
+                    const RECT box{rect.left + scaled(8), middle - scaled(7), rect.left + scaled(22), middle + scaled(7)};
+                    dc.fillRounded(box, checked && enabled ? accent : muted, static_cast<float>(scaled(3)));
+                    if (!checked) { auto inner = box; InflateRect(&inner, -1, -1); dc.fillRounded(inner, background, static_cast<float>(scaled(3) - 1)); }
+                    else {
+                        const float unit = static_cast<float>(dpi_) / 96.0f, x = static_cast<float>(box.left), y = static_cast<float>(box.top);
+                        dc.line(x + 3 * unit, y + 7 * unit, x + 6 * unit, y + 10 * unit, background, 1.8f * unit);
+                        dc.line(x + 6 * unit, y + 10 * unit, x + 11 * unit, y + 4 * unit, background, 1.8f * unit);
+                    }
+                    dc.label({box.right + scaled(6), rect.top, rect.right, rect.bottom}, control == DiffControl::OneFile ? L"1ファイルずつ表示" : L"Show full file",
+                        color, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                } else if (control == DiffControl::PreviousFile || control == DiffControl::NextFile) {
+                    const bool next = control == DiffControl::NextFile;
+                    const size_t files = viewers_[group].diffFileCount(), index = viewers_[group].diffFileIndex();
+                    const bool available = enabled && (next ? index + 1 < files : index > 0);
+                    dc.label(rect, next ? L"›" : L"‹", available ? foreground : muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else if (control == DiffControl::FileNumber) {
+                    const size_t files = viewers_[group].diffFileCount();
+                    dc.label(rect, files ? std::to_wstring(viewers_[group].diffFileIndex() + 1) + L" / " + std::to_wstring(files) : std::wstring(L"– / –"),
+                        color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    RECT button{rect.left + scaled(4), middle - scaled(12), rect.right - scaled(4), middle + scaled(12)};
+                    dc.fillRounded(button, border, static_cast<float>(scaled(4)));
+                    if (control == DiffControl::Context)
+                        dc.label(button, diffOptions_.moreContext ? L"Less Context" : L"More Context", color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    else {
+                        dc.label({button.left + scaled(8), button.top, button.right - scaled(20), button.bottom}, diffSideLabel(diffOptions_.side), color, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        dc.label({button.right - scaled(20), button.top, button.right - scaled(4), button.bottom}, L"⌄", color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+            }
             for (int mode = 0; mode < editorModeCount(group); ++mode) {
                 const auto button = editorModeButton(group, mode);
                 dc.fill(button, mode == selectedMode ? rgb(50, 70, 94) : background);
@@ -3120,6 +3187,70 @@ bool ProjectRuntime::Impl::selectEditorMode(POINT point) {
     }
     return false;
 }
+int ProjectRuntime::Impl::diffControlsWidth(int group, std::vector<std::pair<DiffControl, int>>& controls) const {
+    const auto selected = groupTab(group);
+    if (selected >= tabs_.size() || !tabs_[selected].diff) return 0;
+    const auto scaled = [this](int value) { return MulDiv(value, dpi_, 96); };
+    const auto text = [this](const wchar_t* label) { return renderer_.textWidth(label); };
+    // Checkboxes: box, gap and label. Buttons keep the width of their longest label.
+    const int checkbox = scaled(22 + 6 + 10);
+    if (tabs_[selected].allChanges) {
+        controls.push_back({DiffControl::OneFile, checkbox + text(L"1ファイルずつ表示")});
+        if (diffOptions_.oneFile) {
+            controls.push_back({DiffControl::PreviousFile, scaled(20)});
+            controls.push_back({DiffControl::FileNumber, text(L"000 / 000") + scaled(8)});
+            controls.push_back({DiffControl::NextFile, scaled(20)});
+        }
+    }
+    controls.push_back({DiffControl::FullFile, checkbox + text(L"Show full file")});
+    controls.push_back({DiffControl::Context, std::max(text(L"More Context"), text(L"Less Context")) + scaled(28)});
+    int side = 0;
+    for (const auto value : {DiffSide::Both, DiffSide::Before, DiffSide::After}) side = std::max(side, text(diffSideLabel(value)));
+    controls.push_back({DiffControl::Side, side + scaled(44)});
+    int width = scaled(6);
+    for (const auto& control : controls) width += control.second;
+    return width;
+}
+void ProjectRuntime::Impl::setDiffOptions(const DiffViewOptions& options) {
+    diffOptions_ = options;
+    for (auto& view : viewers_) view.setDiffOptions(options);
+    // The file controls come and go with one file at a time.
+    layout(false); InvalidateRect(window_, nullptr, FALSE);
+}
+bool ProjectRuntime::Impl::selectDiffControl(POINT point) {
+    for (int group = 0; group < groupCount(); ++group) for (const auto& [control, rect] : editorGroups_[group].diffControls) {
+        if (!PtInRect(&rect, point)) continue;
+        auto& view = viewers_[group];
+        if (view.csvDiffTable()) return true;
+        auto options = diffOptions_;
+        const auto shown = groupTab(group);
+        const bool files = shown < tabs_.size() && tabs_[shown].allChanges;
+        switch (control) {
+        case DiffControl::OneFile: options.oneFile = !options.oneFile; setDiffOptions(options); break;
+        case DiffControl::FullFile: options.setFull(files, !options.full(files)); setDiffOptions(options); break;
+        case DiffControl::Context: if (!options.full(files)) { options.moreContext = !options.moreContext; setDiffOptions(options); } break;
+        case DiffControl::PreviousFile: if (view.diffFileIndex()) view.showDiffFile(view.diffFileIndex() - 1); break;
+        case DiffControl::NextFile: view.showDiffFile(view.diffFileIndex() + 1); break;
+        case DiffControl::FileNumber: break;
+        case DiffControl::Side: {
+            HMENU menu = CreatePopupMenu(); if (!menu) break;
+            for (const auto side : {DiffSide::Both, DiffSide::Before, DiffSide::After})
+                AppendMenuW(menu, MF_STRING | (side == options.side ? MF_CHECKED : 0), diffSideCommand + static_cast<UINT>(side), diffSideLabel(side));
+            POINT screen{rect.left, rect.bottom}; ClientToScreen(window_, &screen);
+            const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, screen.x, screen.y, 0, window_, nullptr);
+            DestroyMenu(menu);
+            if (command >= diffSideCommand && command <= diffSideCommand + static_cast<UINT>(DiffSide::After)) {
+                options.side = static_cast<DiffSide>(command - diffSideCommand); setDiffOptions(options);
+            }
+            break;
+        }
+        }
+        InvalidateRect(window_, nullptr, FALSE);
+        SetFocus(view.window());
+        return true;
+    }
+    return false;
+}
 bool ProjectRuntime::Impl::tabVisible(size_t i) const {
     const auto& pane = editorGroups_[tabs_[i].group]; const auto rect = tabBounds(i);
     return rect.top >= pane.tabs.top && rect.bottom <= pane.tabs.bottom && rect.right > rect.left && pane.tabs.bottom > pane.tabs.top;
@@ -3960,8 +4091,8 @@ void ProjectRuntime::Impl::loadTab(bool preserve, int group, bool revealExplorer
                 }
                 orderDiffFiles(*doc, order);
                 hideDiffFiles(*doc, hidden);
+                // The viewer limits unchanged lines to the context the diff options choose.
                 titleDiffFiles(*doc);
-                limitDiffContext(*doc);
             }
         }
         std::shared_ptr<Document> revisionDocument;
@@ -4308,7 +4439,7 @@ LRESULT ProjectRuntime::Impl::handle(UINT m, WPARAM a, LPARAM b) {
             }
         }
         if (std::any_of(editorGroups_.begin(), editorGroups_.end(), [&](const EditorGroup& pane) { return PtInRect(&pane.tabs, point) != FALSE; })) {
-            if (selectEditorMode(point)) return 0;
+            if (selectDiffControl(point) || selectEditorMode(point)) return 0;
             const auto index = tabAt(point);
             if (index < tabs_.size()) {
                 const auto rect = tabBounds(index);
@@ -4340,7 +4471,7 @@ LRESULT ProjectRuntime::Impl::handle(UINT m, WPARAM a, LPARAM b) {
         if (PtInRect(&collapse, point)) { collapseSidebar(); return 0; }
         const auto more = moreButton();
         if (PtInRect(&more, point)) { moreMenu(); return 0; }
-        if (selectEditorMode(point)) return 0;
+        if (selectDiffControl(point) || selectEditorMode(point)) return 0;
         const auto index = tabAt(point);
         if (index < tabs_.size()) {
             const auto rect = tabBounds(index);

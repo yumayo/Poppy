@@ -27,6 +27,9 @@ struct ViewState {
         bool end = false;
     };
     std::optional<FileCells> file = std::nullopt;
+    // The file shown by a multi-file diff that shows one file at a time.
+    // Kept while the app runs; the state database does not store it.
+    size_t diffFile = 0;
 };
 struct SavedTab {
     std::string path;

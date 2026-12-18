@@ -54,6 +54,17 @@ void titleDiffFiles(DiffDocument& document);
 // Apply after ordering/hiding files. Keep the full patch and its lexer states
 // so omitted lines do not change highlighting, source numbers or byte offsets.
 void limitDiffContext(DiffDocument& document, size_t context = 3);
+// Which side of a comparison's changed lines to show. Unchanged lines and
+// headings remain; a one-sided view keeps the other side's replaced lines out.
+enum class DiffSide { Both, Before, After };
+void filterDiffSide(DiffDocument& document, DiffSide side);
+// Keep one file's rows, from its heading to the next file's heading.
+void selectDiffFile(DiffDocument& document, size_t file);
+// First Inline row whose patch line is at or after patchRow, for keeping a
+// position while rows are added or removed. Returns the row count if none.
+size_t inlineRowAtPatch(const DiffDocument& document, size_t patchRow);
+// The patch line shown by an Inline row (a heading's own line).
+size_t inlinePatchRow(const DiffDocument& document, size_t index);
 DiffDocument workingDiff(const Document& before, const Document& after);
 // One flag per working line, using the same alignment as the editable diff.
 // Deleted lines have no working row; unchanged EOF caret rows stay unmarked.

@@ -871,7 +871,58 @@ void titleHeadings() {
     for (size_t i = 0; i < rows.size(); ++i) for (size_t k = 0; k < rows[i]; ++k)
         check(limited.rows[limited.files[i].row + k].heading == flat.rows[flat.files[i].row].heading, "Context filtering dropped a title heading row");
 }
+void diffOptions() {
+    DiffDocument full;
+    full.patch.text =
+        "diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n@@ -1,4 +1,4 @@\n same\n-old\n+new\n+extra\n tail\n-gone\n"
+        "diff --git a/b.cpp b/b.cpp\n--- a/b.cpp\n+++ b/b.cpp\n@@ -1,2 +1,2 @@\n-x\n+y\n z\n";
+    indexDiff(full, true);
+    titleDiffFiles(full);
+    const auto lines = [](const DiffDocument& diff, bool inlineView) {
+        std::string text;
+        for (size_t i = 0; i < diff.rowCount(inlineView); ++i) {
+            const auto row = diff.displayRow(i, inlineView);
+            text += row.heading ? "#" : std::string(diff.line(row.before)) + "|" + std::string(diff.line(row.after));
+            text += ",";
+        }
+        return text;
+    };
+    auto before = full;
+    filterDiffSide(before, DiffSide::Before);
+    check(lines(before, true) == "#,#,same|same,old|,tail|tail,gone|,#,#,x|,z|z,",
+        "Before only must keep removed lines, context and headings, and nothing added");
+    check(lines(before, false) == lines(before, true) && before.files.size() == 2 && before.patch.text == full.patch.text,
+        "Before only must give the same rows in both layouts and keep files and offsets");
+    auto after = full;
+    filterDiffSide(after, DiffSide::After);
+    check(lines(after, true) == "#,#,same|same,|new,|extra,tail|tail,#,#,|y,z|z,",
+        "After only must keep added lines, context and headings, and nothing removed");
+    check(changedDiffRows(after, true).size() == 2 && !changedDiffRows(after, true)[0].removed, "After only still marks removals");
+    auto both = full;
+    filterDiffSide(both, DiffSide::Both);
+    check(lines(both, true) == lines(full, true), "Both sides changed the diff");
+
+    auto second = full;
+    selectDiffFile(second, 1);
+    check(second.files.size() == 1 && second.files[0].path == "b.cpp" && second.files[0].row == 0 && lines(second, true) == "#,#,x|,|y,z|z,",
+        "One file must keep only its own heading and rows");
+    auto first = full;
+    selectDiffFile(first, 0);
+    check(first.files.size() == 1 && first.files[0].path == "a.cpp" && lines(first, false) == "#,#,same|same,old|new,|extra,tail|tail,gone|,",
+        "The first file must end before the next file's heading");
+    auto none = full;
+    selectDiffFile(none, 2);
+    check(lines(none, true) == lines(full, true), "A missing file changed the diff");
+
+    for (size_t i = 0; i < full.rowCount(true); ++i) {
+        const auto patchRow = inlinePatchRow(full, i);
+        check(inlinePatchRow(full, inlineRowAtPatch(full, patchRow)) == patchRow, "A patch line did not find its Inline row");
+    }
+    // Patch line 6 is "+new", hidden before the change; the next shown line is " tail" on line 8.
+    check(full.patch.line(6) == "+new" && inlinePatchRow(before, inlineRowAtPatch(before, 6)) == 8, "A hidden line must find the next shown line");
+    check(inlineRowAtPatch(full, full.patch.lines.size()) == full.rowCount(true), "Past the end must give the row count");
+}
 int main() {
-    try { revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); titleHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
+    try { diffOptions(); revisionHighlights(); editorLineChanges(); editorChangeMarks(); expandedChangeMarks(); changeMarkCenterVisibility(); diffChangeMarks(); editableComparisons(); syntaxHighlighting(); multilineSyntax(); surroundingContext(); syntaxLanguages(); fileHeadings(); titleHeadings(); alignment(); additionsAndDeletions(); inlineLayout(); edgeCases(); viewPositions(); wrapping(); std::cout << "Diff tests passed.\n"; return EXIT_SUCCESS; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return EXIT_FAILURE; }
 }

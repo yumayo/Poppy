@@ -113,7 +113,7 @@ std::optional<Viewer::CsvCarry> Viewer::present(std::shared_ptr<const Document> 
     edit_.reset(); diffBefore_.reset(); gitBefore_.reset(); gitChangedLines_ = {}; gitChangeRanges_ = {}; highSurrogate_ = 0;
     diffLayout_ = {}; layoutDirty_ = true; caretTrailing_ = false;
     if (path_ != path) { lineIndex_.reset(); lineCounting_ = false; }
-    diff_.reset(); diffChangeRanges_ = {}; document_ = std::move(d); path_ = path; message_.clear();
+    diff_.reset(); diffSource_.reset(); diffChangeRanges_ = {}; document_ = std::move(d); path_ = path; message_.clear();
     if (buffer && &buffer->document == document_.get()) edit_ = std::move(buffer);
     pendingFileOffset_.reset(); pendingFileRows_ = 0; indexFileBytes(); updateGutter();
     if (!preserve) { top_ = left_ = 0; anchor_ = caret_ = 0; after_ = false; }
@@ -347,12 +347,18 @@ void Viewer::showDiff(std::shared_ptr<const DiffDocument> d, const ResourceId& p
     stopSelection(); clearColumns();
     ime_.cancel(window_);
     image_.reset(); renderer_.setImage({});
-    const auto previous = preserve && document_ ? std::optional<State>(state()) : std::nullopt;
+    auto previous = preserve && document_ ? std::optional<State>(state()) : std::nullopt;
     edit_.reset(); diffBefore_.reset(); gitBefore_.reset(); gitChangedLines_ = {}; gitChangeRanges_ = {}; highSurrogate_ = 0;
     textLayout_ = {}; layoutDirty_ = true; caretTrailing_ = false;
+    // A reload keeps showing the same file of a multi-file diff.
+    if (!preserve || !diff_) diffFile_ = 0;
+    else if (diffSource_ && diffFile_ < diffSource_->files.size()) {
+        const auto& shown = diffSource_->files[diffFile_].path;
+        for (size_t i = 0; i < d->files.size(); ++i) if (d->files[i].path == shown) { diffFile_ = i; break; }
+    }
+    if (previous) previous->diffFile = diffFile_;
     // Share the patch snapshot; both panes only keep references to its lines.
-    document_ = std::shared_ptr<const Document>(d, &d->patch); diff_ = std::move(d); path_ = path; message_.clear();
-    diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
+    presentDiff(std::move(d)); path_ = path; message_.clear();
     if (!preserve) { top_ = left_ = 0; anchor_ = caret_ = 0; after_ = false; }
     else { anchor_ = std::min(anchor_, document_->text.size()); caret_ = std::min(caret_, document_->text.size()); }
     updateCsvDiff(keepTable);
@@ -364,7 +370,7 @@ void Viewer::updateCsvDiff(bool preserve) {
     if (!csvDiffTable_ || !csvDiffAvailable()) { csvDiff_.hide(true); return; }
     findBar_.close(); KillTimer(window_, findTimer); search_.query("");
     KillTimer(window_, caretTimer); caretVisible_ = false;
-    csvDiff_.show(std::make_shared<CsvComparison>(compareCsv(*diff_)), preserve);
+    csvDiff_.show(std::make_shared<CsvComparison>(compareCsv(*diffSource_)), preserve);
 }
 void Viewer::setCsvDiffTable(bool enabled) {
     csvDiffTable_ = enabled;
@@ -383,7 +389,7 @@ void Viewer::editDiff(std::shared_ptr<EditBuffer> buffer, std::shared_ptr<const 
     auto comparison = std::make_shared<DiffDocument>(workingDiff(*before, buffer->document));
     showDiff(std::move(comparison), path, preserve);
     edit_ = std::move(buffer); diffBefore_ = std::move(before);
-    if (!preserve) { anchor_ = caret_ = diff_->patchOffset(0); after_ = true; }
+    if (!preserve) { anchor_ = caret_ = shownCaret(diff_->patchOffset(0), true); after_ = true; }
     else if (anchor && caret) { anchor_ = diff_->patchOffset(*anchor); caret_ = diff_->patchOffset(*caret); after_ = true; }
     caretPosition();
 }
@@ -402,9 +408,7 @@ void Viewer::refreshBuffer(bool externalUpdate) {
     if (diff_) {
         const auto previous = state();
         const auto anchor = diff_->workingOffset(anchor_), caret = diff_->workingOffset(caret_);
-        auto comparison = std::make_shared<DiffDocument>(workingDiff(*diffBefore_, edit_->document));
-        document_ = std::shared_ptr<const Document>(comparison, &comparison->patch); diff_ = std::move(comparison);
-        diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
+        presentDiff(std::make_shared<DiffDocument>(workingDiff(*diffBefore_, edit_->document)));
         if (csvDiff_.active()) updateCsvDiff(true);
         anchor_ = anchor ? diff_->patchOffset(*anchor) : std::min(anchor_, document_->text.size());
         caret_ = caret ? diff_->patchOffset(*caret) : std::min(caret_, document_->text.size());
@@ -427,7 +431,7 @@ void Viewer::message(const std::wstring& text, const ResourceId& path) {
     findBar_.close(); KillTimer(window_, findTimer); search_.query("");
     edit_.reset(); diffBefore_.reset(); gitBefore_.reset(); gitChangedLines_ = {}; gitChangeRanges_ = {}; highSurrogate_ = 0;
     textLayout_ = {}; diffLayout_ = {}; layoutDirty_ = true; caretTrailing_ = false;
-    diff_.reset(); diffChangeRanges_ = {}; document_.reset(); path_ = path; message_ = text; top_ = left_ = 0; anchor_ = caret_ = 0; after_ = false;
+    diff_.reset(); diffSource_.reset(); diffChangeRanges_ = {}; document_.reset(); path_ = path; message_ = text; top_ = left_ = 0; anchor_ = caret_ = 0; after_ = false;
     scrollbars(); caretPosition(); InvalidateRect(window_, nullptr, FALSE);
     if (statusChanged) statusChanged();
 }
@@ -541,7 +545,8 @@ Viewer::State Viewer::state() const {
         // the longer side so resizing or switching layouts keeps this row.
         if (!source.number || display.continuation >= wrappedLineRows(diff_->line(source), diffLayout_.columns())) after = !after;
         const auto row = diffLayout_.textRow(*diff_, static_cast<size_t>(top_), after);
-        return {static_cast<int>(diff_->mapRow(display.row, inlineView_, true, after)), 0, anchor_, caret_, after_, row.begin};
+        State result{static_cast<int>(diff_->mapRow(display.row, inlineView_, true, after)), 0, anchor_, caret_, after_, row.begin};
+        result.diffFile = diffFile_; return result;
     }
     if (wrapping() && !diff_ && textLayout_.rows()) {
         const auto row = textLayout_.row(*document_, static_cast<size_t>(top_));
@@ -549,7 +554,8 @@ Viewer::State Viewer::state() const {
     }
     // Inline row indices retain both sides without storing a layout per tab.
     const int top = diff_ ? static_cast<int>(diff_->mapRow(static_cast<size_t>(top_), inlineView_, true, after_)) : top_;
-    return {top, left_, anchor_, caret_, after_};
+    State result{top, left_, anchor_, caret_, after_};
+    result.diffFile = diff_ ? diffFile_ : 0; return result;
 }
 void Viewer::restoreTop(const State& state) {
     if (!document_) return;
@@ -592,11 +598,15 @@ void Viewer::restore(const State& state) {
         if (state.file->end && document_->tailEndOffset >= document_->fileBytes) { scrollbars(true); caretPosition(); }
         return;
     }
+    // A tab shown one file at a time returns to the file it showed.
+    if (diff_ && diffOptions_.oneFile && state.diffFile != diffFile_ && state.diffFile < diffFileCount()) {
+        diffFile_ = state.diffFile; presentDiff(diffSource_); scrollbars();
+    }
     restoreTop(state);
     caretTrailing_ = false;
     left_ = state.left; after_ = state.after;
     anchor_ = std::min(state.anchor, document_->text.size()); caret_ = std::min(state.caret, document_->text.size());
-    if (diff_ && edit_ && !anchor_ && !caret_) { anchor_ = caret_ = diff_->patchOffset(0); after_ = true; }
+    if (diff_ && edit_ && !anchor_ && !caret_) { anchor_ = caret_ = shownCaret(diff_->patchOffset(0), true); after_ = true; }
     requestFind(false, false, false);
     scrollbars(); caretPosition(); InvalidateRect(window_, nullptr, FALSE);
 }
@@ -609,8 +619,15 @@ void Viewer::setWordWrap(bool enabled) {
     if (document_) { restore(previous); if (edit_ && GetFocus() == window_) caretPosition(true); }
     else if (window_) InvalidateRect(window_, nullptr, FALSE);
 }
-void Viewer::toggleDiffLayout() { if (diff_) setDiffLayout(!inlineView_); }
+void Viewer::toggleDiffLayout() { if (diff_) setDiffLayout(!inlineChoice_); }
 void Viewer::setDiffLayout(bool inlineView) {
+    if (inlineChoice_ == inlineView) return;
+    inlineChoice_ = inlineView;
+    updateDiffLayout();
+    if (diffLayoutChanged) diffLayoutChanged();
+}
+void Viewer::updateDiffLayout() {
+    const bool inlineView = inlineChoice_ || diffForcedInline();
     if (inlineView_ == inlineView) return;
     stopSelection(); clearColumns();
     const auto previous = state();
@@ -620,7 +637,67 @@ void Viewer::setDiffLayout(bool inlineView) {
     scrollbars();
     if (diff_) { restoreTop(previous); scrollbars(); }
     caretPosition(); InvalidateRect(window_, nullptr, FALSE);
-    if (diffLayoutChanged) diffLayoutChanged();
+}
+void Viewer::presentDiff(std::shared_ptr<const DiffDocument> source) {
+    diffSource_ = std::move(source);
+    const size_t files = diffSource_->files.size();
+    diffFile_ = files ? std::min(diffFile_, files - 1) : 0;
+    const bool oneFile = diffOptions_.oneFile && files > 1;
+    std::shared_ptr<const DiffDocument> shown = diffSource_;
+    const bool full = diffOptions_.full(files != 0);
+    if (oneFile || diffOptions_.side != DiffSide::Both || !full) {
+        // The copy keeps the whole patch, so offsets, numbers and lexer states stay.
+        auto view = std::make_shared<DiffDocument>(*diffSource_);
+        if (oneFile) selectDiffFile(*view, diffFile_);
+        filterDiffSide(*view, diffOptions_.side);
+        if (!full) limitDiffContext(*view, diffOptions_.moreContext ? DiffViewOptions::moreContextLines : DiffViewOptions::context);
+        shown = std::move(view);
+    }
+    document_ = std::shared_ptr<const Document>(shown, &shown->patch); diff_ = std::move(shown);
+    diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
+    layoutDirty_ = true;
+}
+void Viewer::reshowDiff() {
+    stopSelection(); clearColumns();
+    // Rows come and go; the first line at or after the top patch line stays on top.
+    const size_t shown = diff_->rowCount(inlineView_);
+    const size_t patchRow = shown ? inlinePatchRow(*diff_, diff_->mapRow(std::min(diffRow(static_cast<size_t>(std::max(0, top_))), shown - 1), inlineView_, true, after_)) : 0;
+    presentDiff(diffSource_);
+    const bool inlineView = inlineChoice_ || diffForcedInline();
+    if (inlineView_ != inlineView) { inlineView_ = inlineView; diffChangeRanges_ = changedDiffRows(*diff_, inlineView_); }
+    scrollbars();
+    State top;
+    const size_t rows = diff_->rowCount(true);
+    top.top = static_cast<int>(rows ? std::min(inlineRowAtPatch(*diff_, patchRow), rows - 1) : 0);
+    top.after = after_;
+    restoreTop(top); scrollbars();
+    findLayout(); requestFind(false, false, false);
+    caretPosition(); InvalidateRect(window_, nullptr, FALSE);
+    if (statusChanged) statusChanged();
+}
+void Viewer::setDiffOptions(const DiffViewOptions& options) {
+    if (options == diffOptions_) return;
+    // Turning on one file at a time shows the file at the top.
+    if (options.oneFile && !diffOptions_.oneFile && diffSource_) {
+        if (const auto file = stickyFile()) for (size_t i = 0; i < diffSource_->files.size(); ++i)
+            if (diffSource_->files[i].path == file->path) { diffFile_ = i; break; }
+    }
+    diffOptions_ = options;
+    if (diff_ && !csvDiff_.active()) reshowDiff();
+    else {
+        if (diff_) presentDiff(diffSource_);
+        inlineView_ = inlineChoice_ || diffForcedInline();
+        if (diff_) diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
+        if (window_) InvalidateRect(window_, nullptr, FALSE);
+    }
+}
+void Viewer::showDiffFile(size_t index) {
+    if (!diff_ || csvDiff_.active() || !diffOptions_.oneFile || index >= diffFileCount() || index == diffFile_) return;
+    stopSelection(); clearColumns();
+    diffFile_ = index; presentDiff(diffSource_);
+    top_ = 0; scrollbars(); findLayout(); requestFind(false, false, false);
+    caretPosition(); InvalidateRect(window_, nullptr, FALSE);
+    if (statusChanged) statusChanged();
 }
 RECT Viewer::contentRect() const {
     auto rect = Scrollbars::contentRect(window_);
@@ -1163,7 +1240,8 @@ void Viewer::caretPosition(bool reveal) {
 bool Viewer::editSelection(size_t& anchor, size_t& caret) const {
     if (!edit_ || html_.active() || csv_.active() || csvDiff_.active()) return false;
     if (!diff_) { anchor = anchor_; caret = caret_; return true; }
-    if (!after_) return false;
+    // Only the removed side is shown, so there is no working line to edit.
+    if (!after_ || diffOptions_.side == DiffSide::Before) return false;
     const auto first = diff_->workingOffset(anchor_), last = diff_->workingOffset(caret_);
     if (!first || !last) return false;
     anchor = *first; caret = *last; return true;
@@ -1171,9 +1249,7 @@ bool Viewer::editSelection(size_t& anchor, size_t& caret) const {
 void Viewer::edited() {
     windowEdited();
     if (diff_) {
-        auto comparison = std::make_shared<DiffDocument>(workingDiff(*diffBefore_, edit_->document));
-        document_ = std::shared_ptr<const Document>(comparison, &comparison->patch); diff_ = std::move(comparison);
-        diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
+        presentDiff(std::make_shared<DiffDocument>(workingDiff(*diffBefore_, edit_->document)));
         anchor_ = diff_->patchOffset(anchor_); caret_ = diff_->patchOffset(caret_); after_ = true;
         for (auto& range : columnRanges_) { range.begin = diff_->patchOffset(range.begin); range.end = diff_->patchOffset(range.end); }
     }
@@ -1282,7 +1358,27 @@ void Viewer::moveCaret(WPARAM key, bool shift, bool ctrl) {
             }
         } else next = position(point.x, contentTop() + (static_cast<int>(target) - top_) * cellHeight_, &caretTrailing_);
     }
-    caret_ = diff_ ? diff_->patchOffset(next) : next; if (!shift) anchor_ = caret_; caretPosition(true); InvalidateRect(window_, nullptr, FALSE);
+    caret_ = diff_ ? shownCaret(diff_->patchOffset(next), key == VK_RIGHT || key == VK_END || key == VK_DOWN || key == VK_NEXT) : next;
+    if (!shift) anchor_ = caret_;
+    caretPosition(true); InvalidateRect(window_, nullptr, FALSE);
+}
+size_t Viewer::shownCaret(size_t offset, bool forward) const {
+    if (!diff_ || diff_ == diffSource_ || document_->lines.empty()) return offset;
+    const auto& d = *diff_;
+    const size_t patchRow = static_cast<size_t>(std::upper_bound(document_->lines.begin(), document_->lines.end(), offset) - document_->lines.begin() - 1);
+    const size_t count = d.rowCount(true);
+    size_t index = inlineRowAtPatch(d, patchRow);
+    if (index < count) {
+        const auto row = d.displayRow(index, true);
+        if (row.after.number && row.after.row == patchRow) return offset;
+    }
+    const auto start = [&](size_t i) { const auto row = d.displayRow(i, true); return row.after.number ? std::optional<size_t>(d.offset(row.after)) : std::nullopt; };
+    const auto end = [&](size_t i) { const auto row = d.displayRow(i, true); return row.after.number ? std::optional<size_t>(d.offset(row.after) + d.line(row.after).size()) : std::nullopt; };
+    for (int pass = 0; pass < 2; ++pass, forward = !forward) {
+        if (forward) { for (size_t i = index; i < count; ++i) if (const auto at = start(i)) return *at; }
+        else for (size_t i = std::min(index, count); i-- > 0;) if (const auto at = end(i)) return *at;
+    }
+    return offset;
 }
 void Viewer::paintGitMarks() {
     if (!document_ || html_.active()) return;
