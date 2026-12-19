@@ -505,6 +505,9 @@ private:
     DiffViewOptions diffOptions_;
     void setDiffOptions(const DiffViewOptions& options);
     bool selectDiffControl(POINT point);
+    // Opens Source Control and selects the file a diff shows one at a time,
+    // keeping the focus in the editor.
+    void revealDiffFile(int group);
     int diffControlsWidth(int group, std::vector<std::pair<DiffControl, int>>& controls) const;
     size_t tabAt(POINT point) const;
     std::optional<TabDrop> tabDropAt(POINT point) const;
@@ -974,6 +977,7 @@ void ProjectRuntime::Impl::ensureGroup(int target) {
             updateTabs(false); if (owner_ && owner_->changed) owner_->changed();
         };
         view.statusChanged = [this] { statusDirty_ = true; InvalidateRect(window_, nullptr, FALSE); };
+        view.diffFileChanged = [this, group] { revealDiffFile(group); };
         view.focused = [this, group] {
             const bool changed = focusedGroup_ != group;
             focusedGroup_ = group; activeTab_ = groupTab(group);
@@ -3210,6 +3214,60 @@ int ProjectRuntime::Impl::diffControlsWidth(int group, std::vector<std::pair<Dif
     int width = scaled(6);
     for (const auto& control : controls) width += control.second;
     return width;
+}
+void ProjectRuntime::Impl::revealDiffFile(int group) {
+    const auto index = groupTab(group);
+    const auto file = viewers_[group].shownDiffFile();
+    if (!git_ || index >= tabs_.size() || !tabs_[index].allChanges || file.empty()) return;
+    const auto& tab = tabs_[index];
+    const auto repo = git_->repository(tab.gitRoot.empty() ? tab.path : tab.gitRoot);
+    if (!repo || !repo->error.empty()) return;
+    const auto root = tab.gitRoot.empty() ? repo->root : tab.gitRoot;
+    const auto relative = wide(file);
+    if (!sidebarVisible_ || activeSidebar_ != Sidebar::Git) {
+        sidebarVisible_ = true; activeSidebar_ = Sidebar::Git; layout(false);
+        selectActivities(); searchPane_.active(false);
+        if (owner_ && owner_->changed) owner_->changed();
+        refreshGit();
+    }
+    // Working changes are Source rows; files of a commit or comparison are File rows.
+    const auto matches = [&](TreeItem item) {
+        const auto n = historyNode(item);
+        if (!n) return false;
+        if (n->kind == HistoryKind::Source) {
+            const auto& source = n->source;
+            if (source.directory || source.group || source.entry == noGitChange || source.repository >= git_->repositories.size()) return false;
+            if (tab.diffKind != (source.staged ? GitDiffKind::Staged : GitDiffKind::Changes)) return false;
+            const auto& owner = *git_->repositories[source.repository];
+            return pathKey(owner.root) == pathKey(root) && source.entry < owner.entries.size() &&
+                owner.entries[source.entry].path.lexically_relative(owner.root).generic_wstring() == relative;
+        }
+        return n->kind == HistoryKind::File && n->diffKind == tab.diffKind && n->revision == tab.revision &&
+            pathKey(n->root) == pathKey(root) && n->path.lexically_relative(n->root).generic_wstring() == relative;
+    };
+    TreeItem found = 0;
+    std::vector<TreeItem> pending;
+    for (auto item = changes_.child(); item; item = changes_.next(item)) pending.push_back(item);
+    while (!pending.empty() && !found) {
+        const auto item = pending.back(); pending.pop_back();
+        if (matches(item)) { found = item; break; }
+        for (auto child = changes_.child(item); child; child = changes_.next(child)) pending.push_back(child);
+    }
+    if (!found) {
+        // Rows still loading select the file when they arrive.
+        if (tab.diffKind == GitDiffKind::Changes || tab.diffKind == GitDiffKind::Staged)
+            pendingGitSelection_ = utf8((git_->repositories.size() > 1 ? L"repository:" + pathKey(root) + L"\n" : std::wstring{}) +
+                (tab.diffKind == GitDiffKind::Staged ? L"staged:" : L"changes:") + relative);
+        return;
+    }
+    // A file inside a collapsed row selects the nearest row that shows.
+    auto selection = found;
+    for (auto item = found; item;) {
+        const auto node = changes_.item(item); item = node ? node->parent : 0;
+        if (const auto parent = changes_.item(item); parent && !parent->expanded) selection = item;
+    }
+    changes_.select(selection, false);
+    InvalidateRect(gitTree_, nullptr, FALSE);
 }
 void ProjectRuntime::Impl::setDiffOptions(const DiffViewOptions& options) {
     diffOptions_ = options;

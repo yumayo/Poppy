@@ -682,6 +682,7 @@ void Viewer::setDiffOptions(const DiffViewOptions& options) {
         if (const auto file = stickyFile()) for (size_t i = 0; i < diffSource_->files.size(); ++i)
             if (diffSource_->files[i].path == file->path) { diffFile_ = i; break; }
     }
+    const bool oneFileStarted = options.oneFile && !diffOptions_.oneFile;
     diffOptions_ = options;
     if (diff_ && !csvDiff_.active()) reshowDiff();
     else {
@@ -690,6 +691,7 @@ void Viewer::setDiffOptions(const DiffViewOptions& options) {
         if (diff_) diffChangeRanges_ = changedDiffRows(*diff_, inlineView_);
         if (window_) InvalidateRect(window_, nullptr, FALSE);
     }
+    if (oneFileStarted && diffFileChanged && !shownDiffFile().empty()) diffFileChanged();
 }
 void Viewer::showDiffFile(size_t index) {
     if (!diff_ || csvDiff_.active() || !diffOptions_.oneFile || index >= diffFileCount() || index == diffFile_) return;
@@ -698,6 +700,11 @@ void Viewer::showDiffFile(size_t index) {
     top_ = 0; scrollbars(); findLayout(); requestFind(false, false, false);
     caretPosition(); InvalidateRect(window_, nullptr, FALSE);
     if (statusChanged) statusChanged();
+    if (diffFileChanged) diffFileChanged();
+}
+std::string Viewer::shownDiffFile() const {
+    if (!diff_ || csvDiff_.active() || !diffOptions_.oneFile || diffFile_ >= diffFileCount() || diffFileCount() < 2) return {};
+    return diffSource_->files[diffFile_].path;
 }
 RECT Viewer::contentRect() const {
     auto rect = Scrollbars::contentRect(window_);
@@ -1756,6 +1763,12 @@ LRESULT Viewer::handle(UINT m, WPARAM a, LPARAM b) {
         }
         if (findKey(MSG{window_, m, a, b, 0, {0, 0}})) return 0;
         if (a == VK_ESCAPE && !diff_ && escaped && escaped()) return 0;
+        // J and K move to the next and previous file of a diff shown one file at a time.
+        if ((a == 'J' || a == 'K') && !edit_ && !shownDiffFile().empty() &&
+            !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+            if (a == 'J') showDiffFile(diffFile_ + 1); else if (diffFile_) showDiffFile(diffFile_ - 1);
+            return 0;
+        }
         revealFind_ = false;
         if (edit_) {
             const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0, shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;

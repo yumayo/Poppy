@@ -78,6 +78,8 @@ public:
     // Esc that nothing in the viewer used. Returns true when it was handled.
     std::function<bool()> escaped;
     std::function<void()> tailRequested;
+    // A diff showing one file at a time moved to another file by the user.
+    std::function<void()> diffFileChanged;
     std::function<void(uint64_t)> fileWindowRequested;
     std::wstring textStatus() const;
     void showDiff(std::shared_ptr<const DiffDocument> document, const ResourceId& path, bool preserve = false);
@@ -95,6 +97,8 @@ public:
     size_t diffFileCount() const { return diffSource_ ? diffSource_->files.size() : 0; }
     size_t diffFileIndex() const { return diffFile_; }
     void showDiffFile(size_t index);
+    // The path, relative to the repository, of the file shown one at a time; empty otherwise.
+    std::string shownDiffFile() const;
     void setWordWrap(bool enabled);
     bool wordWrap() const { return wordWrap_; }
     void message(const std::wstring& text, const ResourceId& path = {});
